@@ -56,9 +56,27 @@ jobs:
         if: env.IS_RELEASE != 'true'
         run: npx electron-builder --win --publish never
 
-      - name: Package & publish to GitHub Releases
+      # electron-builder 가 파일 여러 개를 동시에 올리면서 같은 태그의 릴리즈를 2개 만드는 경우가 있어
+      # 먼저 초안(draft) 릴리즈를 하나만 만들어 두고, 모든 파일이 올라간 뒤 정식 공개한다.
+      - name: Create draft release
+        if: env.IS_RELEASE == 'true'
+        shell: bash
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --draft --title "CADCheck $GITHUB_REF_NAME" --notes "CADCheck $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package & upload to the draft release
         if: env.IS_RELEASE == 'true'
         run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish release (설치된 앱이 이때부터 업데이트를 감지)
+        if: env.IS_RELEASE == 'true'
+        shell: bash
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
