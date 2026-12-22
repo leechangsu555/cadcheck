@@ -1,0 +1,206 @@
+import type { Issue } from '@core/check/types'
+import { fmt } from '@core/check/export'
+import type { Segment } from '@core/model/types'
+import type { Scene } from './scene'
+import type { Viewport } from './viewport'
+
+export const COLORS = {
+  background: '#1b1f24',
+  error: '#ff3b3b',
+  warning: '#ff9f1c',
+  selected: '#3794ff',
+  calloutBg: 'rgba(20, 22, 26, 0.92)'
+}
+
+export interface DrawOptions {
+  hidden: ReadonlySet<string>
+  checked: ReadonlySet<string>
+  /** 비검사 레이어를 흐리게 */
+  dimUnchecked: boolean
+  issues: readonly Issue[]
+  selectedIssue: Issue | null
+  selectedSegment: Segment | null
+}
+
+const TWO_PI = Math.PI * 2
+const PATH_CHUNK = 4000
+
+export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o: DrawOptions): void {
+  ctx.fillStyle = COLORS.background
+  ctx.fillRect(0, 0, vp.width, vp.height)
+
+  const vb = vp.visibleBounds()
+  const s = vp.scale
+  const ox = vp.width / 2 - vp.cx * s
+  const oy = vp.height / 2 + vp.cy * s
+  ctx.lineWidth = 1
+  ctx.lineCap = 'butt' // round 보다 훨씬 빠름
+  ctx.lineJoin = 'miter'
+
+  // 비검사(흐림) 레이어를 먼저, 검사 레이어를 위에
+  const ordered = [...scene.layers].sort((a, b) => Number(o.checked.has(a.name)) - Number(o.checked.has(b.name)))
+
+  for (const layer of ordered) {
+    if (o.hidden.has(layer.name)) continue
+    ctx.globalAlpha = o.dimUnchecked && !o.checked.has(layer.name) ? 0.22 : 1
+    ctx.strokeStyle = layer.color
+    ctx.beginPath()
+    // 경로가 너무 길면 stroke 비용이 커지므로 일정 개수마다 끊어서 그린다
+    let pending = 0
+    const flush = (): void => {
+      if (++pending < PATH_CHUNK) return
+      ctx.stroke()
+      ctx.beginPath()
+      pending = 0
+    }
+
+    const g = layer.segs
+    for (let i = 0; i < g.length; i += 4) {
+      const x1 = g[i]!, y1 = g[i + 1]!, x2 = g[i + 2]!, y2 = g[i + 3]!
+      if ((x1 < vb.minX && x2 < vb.minX) || (x1 > vb.maxX && x2 > vb.maxX)) continue
+      if ((y1 < vb.minY && y2 < vb.minY) || (y1 > vb.maxY && y2 > vb.maxY)) continue
+      const sx1 = x1 * s + ox, sy1 = oy - y1 * s
+      const sx2 = x2 * s + ox, sy2 = oy - y2 * s
+      if (Math.abs(sx2 - sx1) + Math.abs(sy2 - sy1) < 0.5) continue // 픽셀보다 작은 선은 생략
+      ctx.moveTo(sx1, sy1)
+      ctx.lineTo(sx2, sy2)
+      flush()
+    }
+
+    const a = layer.arcs
+    for (let i = 0; i < a.length; i += 5) {
+      const cx = a[i]!, cy = a[i + 1]!, r = a[i + 2]!, st = a[i + 3]!, en = a[i + 4]!
+      if (cx + r < vb.minX || cx - r > vb.maxX || cy + r < vb.minY || cy - r > vb.maxY) continue
+      const rs = r * s
+      if (rs < 0.5) continue
+      let sweep = en - st
+      if (sweep <= 0) sweep += TWO_PI
+      if (sweep > TWO_PI) sweep = TWO_PI
+      const scx = cx * s + ox, scy = oy - cy * s
+      const x0 = scx + rs * Math.cos(st), y0 = scy - rs * Math.sin(st)
+      ctx.moveTo(x0, y0)
+      if (rs * sweep < 3) {
+        // 화면에서 몇 픽셀짜리 호는 현(직선)으로 충분
+        ctx.lineTo(scx + rs * Math.cos(en), scy - rs * Math.sin(en))
+      } else {
+        // 도면은 Y 가 위쪽이므로 각도 부호를 뒤집고, 반시계 방향으로 그린다
+        ctx.arc(scx, scy, rs, -st, -st - sweep, true)
+      }
+      flush()
+    }
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+
+  drawIssues(ctx, vp, scene, o)
+
+  // 오류가 아닌 선을 클릭했을 때만 파란색 강조 (오류 선은 빨강/주황 유지)
+  if (o.selectedSegment && o.selectedSegment.id !== o.selectedIssue?.segmentId) {
+    strokeSegment(ctx, vp, o.selectedSegment, COLORS.selected, 3)
+    drawEndpoints(ctx, vp, o.selectedSegment, COLORS.selected)
+  }
+}
+
+function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o: DrawOptions): void {
+  const vb = vp.visibleBounds()
+  for (const severity of ['warning', 'error'] as const) {
+    const color = severity === 'error' ? COLORS.error : COLORS.warning
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    const rings: [number, number][] = []
+    for (const it of o.issues) {
+      if (it.severity !== severity || o.hidden.has(it.layer)) continue
+      const seg = scene.segById.get(it.segmentId)
+      if (!seg) continue
+      if (it.x < vb.minX || it.x > vb.maxX || it.y < vb.minY || it.y > vb.maxY) {
+        // 중점이 화면 밖이어도 선이 걸쳐 있을 수 있으니 bbox 로 한 번 더 확인
+        if (Math.max(seg.x1, seg.x2) < vb.minX || Math.min(seg.x1, seg.x2) > vb.maxX) continue
+        if (Math.max(seg.y1, seg.y2) < vb.minY || Math.min(seg.y1, seg.y2) > vb.maxY) continue
+      }
+      ctx.moveTo(vp.toScreenX(seg.x1), vp.toScreenY(seg.y1))
+      ctx.lineTo(vp.toScreenX(seg.x2), vp.toScreenY(seg.y2))
+      // 축소해서 보면 선이 작아 안 보이므로 링 표시
+      if (it.sizeUnits * vp.scale < 24) rings.push([vp.toScreenX(it.x), vp.toScreenY(it.y)])
+    }
+    ctx.stroke()
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    for (const [x, y] of rings) {
+      ctx.moveTo(x + 7, y)
+      ctx.arc(x, y, 7, 0, TWO_PI)
+    }
+    ctx.stroke()
+  }
+
+  const sel = o.selectedIssue
+  if (sel) {
+    const seg = scene.segById.get(sel.segmentId)
+    if (seg) {
+      const color = sel.severity === 'error' ? COLORS.error : COLORS.warning
+      strokeSegment(ctx, vp, seg, color, 5)
+      drawEndpoints(ctx, vp, seg, '#ffffff')
+      drawCallout(ctx, vp, sel, color)
+    }
+  }
+}
+
+function strokeSegment(ctx: CanvasRenderingContext2D, vp: Viewport, seg: Segment, color: string, width: number): void {
+  ctx.strokeStyle = color
+  ctx.lineWidth = width
+  ctx.beginPath()
+  ctx.moveTo(vp.toScreenX(seg.x1), vp.toScreenY(seg.y1))
+  ctx.lineTo(vp.toScreenX(seg.x2), vp.toScreenY(seg.y2))
+  ctx.stroke()
+}
+
+function drawEndpoints(ctx: CanvasRenderingContext2D, vp: Viewport, seg: Segment, color: string): void {
+  ctx.fillStyle = color
+  for (const [x, y] of [[seg.x1, seg.y1], [seg.x2, seg.y2]] as const) {
+    ctx.fillRect(vp.toScreenX(x) - 3, vp.toScreenY(y) - 3, 6, 6)
+  }
+}
+
+/** 선택한 오류 옆에 치수 콜아웃 */
+function drawCallout(ctx: CanvasRenderingContext2D, vp: Viewport, it: Issue, color: string): void {
+  const lines: string[] = []
+  if (it.length) {
+    const d = it.length.deltaMm
+    lines.push(`길이 ${fmt(it.length.actualMm)} mm`)
+    lines.push(`정치수 ${fmt(it.length.nearestMm)}  (${d > 0 ? '+' : ''}${fmt(d)})`)
+  }
+  if (it.skew) {
+    lines.push(`각도 ${fmt(it.skew.angleDeg)}°  (${it.skew.deviationDeg > 0 ? '+' : ''}${fmt(it.skew.deviationDeg)}°)`)
+    lines.push(`${it.skew.axis === 'H' ? '수평' : '수직'}에서 ${fmt(it.skew.offsetMm)} mm 어긋남`)
+  }
+  lines.push(`#${it.id}  ${it.layer}`)
+
+  ctx.font = '12px Consolas, "Cascadia Mono", monospace'
+  const pad = 8
+  const lh = 17
+  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2
+  const h = lines.length * lh + pad * 2 - 4
+  const ax = vp.toScreenX(it.x)
+  const ay = vp.toScreenY(it.y)
+  // 화면 안쪽으로 박스 배치
+  let bx = ax + 24
+  let by = ay - h - 24
+  if (bx + w > vp.width - 8) bx = ax - w - 24
+  if (by < 8) by = ay + 24
+
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(ax, ay)
+  ctx.lineTo(bx + (bx > ax ? 0 : w), by + (by > ay ? 0 : h))
+  ctx.stroke()
+
+  ctx.fillStyle = COLORS.calloutBg
+  ctx.fillRect(bx, by, w, h)
+  ctx.strokeRect(bx + 0.5, by + 0.5, w - 1, h - 1)
+  ctx.textBaseline = 'top'
+  lines.forEach((l, i) => {
+    ctx.fillStyle = i === lines.length - 1 ? '#9aa0a6' : '#ffffff'
+    ctx.fillText(l, bx + pad, by + pad + i * lh)
+  })
+}

@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+
+/* AutoCAD 스타일 다크 테마 토큰 → bg-cad-bg, text-cad-text 등으로 사용 */
+@theme {
+  --color-cad-bg: #1e1e1e;
+  --color-cad-panel: #252526;
+  --color-cad-panel-2: #2d2d30;
+  --color-cad-border: #3c3c3c;
+  --color-cad-text: #d4d4d4;
+  --color-cad-muted: #8a8a8a;
+  --color-cad-accent: #3794ff;
+  --color-cad-error: #f14c4c;
+  --color-cad-warn: #ff9f1c;
+  --color-cad-ok: #3fb950;
+  --font-mono: 'Cascadia Mono', Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+  font-family: 'Segoe UI', 'Malgun Gothic', sans-serif;
+}

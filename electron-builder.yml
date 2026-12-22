@@ -1,0 +1,32 @@
+# electron-builder 설정 — Windows 설치파일(.exe) + GitHub Releases 자동 업데이트
+appId: com.cadcheck.app
+productName: CADCheck
+copyright: Copyright © 2026 CADCheck
+
+directories:
+  buildResources: build   # build/icon.ico (256x256) 를 넣으면 앱 아이콘으로 사용
+  output: dist
+
+# 렌더러(React, libredwg-web WASM 포함)는 Vite가 out/ 에 번들하므로
+# 런타임 의존성(electron-updater)만 node_modules 에서 함께 패키징된다.
+files:
+  - out/**/*
+  - "!**/*.map"
+  - package.json
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: CADCheck-Setup-${version}.${ext}
+
+nsis:
+  oneClick: true          # 원클릭 설치 → 자동 업데이트가 조용히 덮어쓰기 가능
+  perMachine: false       # 사용자 폴더 설치(관리자 권한 불필요)
+  shortcutName: CADCheck
+  deleteAppDataOnUninstall: false
+
+# owner/repo 는 package.json 의 "repository" 에서 자동으로 읽는다.
+publish:
+  provider: github
+  releaseType: release    # draft 가 아닌 정식 릴리즈여야 기존 앱이 업데이트를 감지함
