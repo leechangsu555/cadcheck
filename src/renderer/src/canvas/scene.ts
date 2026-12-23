@@ -1,3 +1,4 @@
+import { segmentAt } from '@core/model/geometry'
 import type { Drawing, Segment } from '@core/model/types'
 
 /**
@@ -15,51 +16,30 @@ export interface LayerGeometry {
 
 export interface Scene {
   layers: LayerGeometry[]
-  segById: Map<number, Segment>
 }
 
 export function buildScene(drawing: Drawing): Scene {
-  const segCount = new Map<string, number>()
-  const arcCount = new Map<string, number>()
-  for (const s of drawing.segments) segCount.set(s.layer, (segCount.get(s.layer) ?? 0) + 1)
-  for (const a of drawing.arcs) arcCount.set(a.layer, (arcCount.get(a.layer) ?? 0) + 1)
+  const { segments: g, arcs: a, strings } = drawing
+  const layers = drawing.layers.map((l) => ({
+    name: l.name,
+    color: l.color,
+    segs: new Float64Array(l.segmentCount * 4),
+    arcs: new Float64Array(l.arcCount * 5),
+    si: 0,
+    ai: 0
+  }))
+  const byName = new Map(layers.map((l) => [l.name, l]))
+  const byId = strings.map((s) => byName.get(s))
 
-  const byName = new Map<string, LayerGeometry & { si: number; ai: number }>()
-  for (const l of drawing.layers) {
-    byName.set(l.name, {
-      name: l.name,
-      color: l.color,
-      segs: new Float64Array((segCount.get(l.name) ?? 0) * 4),
-      arcs: new Float64Array((arcCount.get(l.name) ?? 0) * 5),
-      si: 0,
-      ai: 0
-    })
+  for (let i = 0; i < g.count; i++) {
+    const l = byId[g.layer[i]!]!
+    for (let k = i * 4; k < i * 4 + 4; k++) l.segs[l.si++] = g.xy[k]!
   }
-
-  const segById = new Map<number, Segment>()
-  for (const s of drawing.segments) {
-    segById.set(s.id, s)
-    const g = byName.get(s.layer)
-    if (!g) continue
-    g.segs[g.si++] = s.x1
-    g.segs[g.si++] = s.y1
-    g.segs[g.si++] = s.x2
-    g.segs[g.si++] = s.y2
+  for (let i = 0; i < a.count; i++) {
+    const l = byId[a.layer[i]!]!
+    for (let k = i * 5; k < i * 5 + 5; k++) l.arcs[l.ai++] = a.geom[k]!
   }
-  for (const a of drawing.arcs) {
-    const g = byName.get(a.layer)
-    if (!g) continue
-    g.arcs[g.ai++] = a.cx
-    g.arcs[g.ai++] = a.cy
-    g.arcs[g.ai++] = a.r
-    g.arcs[g.ai++] = a.start
-    g.arcs[g.ai++] = a.end
-  }
-
-  return {
-    layers: [...byName.values()].map(({ name, color, segs, arcs }) => ({ name, color, segs, arcs })),
-    segById
-  }
+  return { layers: layers.map(({ name, color, segs, arcs }) => ({ name, color, segs, arcs })) }
 }
 
 /** 화면 좌표 (px, py) 에서 tolPx 이내의 가장 가까운 선분 */
@@ -70,24 +50,28 @@ export function hitTestSegment(
   wy: number,
   tolWorld: number
 ): Segment | null {
-  let best: Segment | null = null
+  const { count, xy, layer } = drawing.segments
+  const pickable = Uint8Array.from(drawing.strings, (s) => (s && isPickable(s) ? 1 : 0))
+  let best = -1
   let bestD = tolWorld * tolWorld
-  for (const s of drawing.segments) {
-    if (!isPickable(s.layer)) continue
+  for (let i = 0; i < count; i++) {
+    if (!pickable[layer[i]!]) continue
+    const o = i * 4
+    const x1 = xy[o]!, y1 = xy[o + 1]!, x2 = xy[o + 2]!, y2 = xy[o + 3]!
     // 빠른 bbox 거르기
-    if (wx < Math.min(s.x1, s.x2) - tolWorld || wx > Math.max(s.x1, s.x2) + tolWorld) continue
-    if (wy < Math.min(s.y1, s.y2) - tolWorld || wy > Math.max(s.y1, s.y2) + tolWorld) continue
-    const dx = s.x2 - s.x1
-    const dy = s.y2 - s.y1
+    if (wx < Math.min(x1, x2) - tolWorld || wx > Math.max(x1, x2) + tolWorld) continue
+    if (wy < Math.min(y1, y2) - tolWorld || wy > Math.max(y1, y2) + tolWorld) continue
+    const dx = x2 - x1
+    const dy = y2 - y1
     const len2 = dx * dx + dy * dy
-    const t = len2 > 0 ? Math.max(0, Math.min(1, ((wx - s.x1) * dx + (wy - s.y1) * dy) / len2)) : 0
-    const px = s.x1 + t * dx - wx
-    const py = s.y1 + t * dy - wy
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / len2)) : 0
+    const px = x1 + t * dx - wx
+    const py = y1 + t * dy - wy
     const d = px * px + py * py
     if (d <= bestD) {
       bestD = d
-      best = s
+      best = i
     }
   }
-  return best
+  return segmentAt(drawing, best)
 }

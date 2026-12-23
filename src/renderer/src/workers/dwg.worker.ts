@@ -7,6 +7,7 @@ import { LibreDwg, createModule } from '@mlightcad/libredwg-web'
 import wasmUrl from '@libredwg-wasm?url'
 import { parseCad, type ParseCadInput } from '@core/dwg/parseCad'
 import type { XrefFile } from '@core/dwg/xref'
+import { geometryBuffers } from '@core/model/geometry'
 import type { Drawing } from '@core/model/types'
 
 export type WorkerRequest =
@@ -29,7 +30,7 @@ function getLib(): Promise<LibreDwg> {
 // tsconfig 가 DOM lib 기준이라 워커 전역 객체는 필요한 부분만 타입을 좁혀 쓴다
 const ctx = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null
-  postMessage(message: WorkerResponse): void
+  postMessage(message: WorkerResponse, transfer?: Transferable[]): void
 }
 
 let nextReq = 1
@@ -54,7 +55,8 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const { id, input } = msg
   try {
     const drawing = await parseCad(await getLib(), input, fetchXref, (message) => ctx.postMessage({ type: 'progress', id, message }))
-    ctx.postMessage({ type: 'done', id, drawing })
+    // 좌표 배열은 복사하지 않고 소유권만 넘긴다 (대형 도면에서 메모리 부족 방지)
+    ctx.postMessage({ type: 'done', id, drawing }, geometryBuffers(drawing))
   } catch (err) {
     ctx.postMessage({ type: 'failed', id, error: err instanceof Error ? err.message : String(err) })
   }

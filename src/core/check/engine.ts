@@ -1,5 +1,6 @@
+import { CHECKABLE } from '../model/geometry'
 import type { Drawing, Segment } from '../model/types'
-import type { CheckOptions, CheckResult, Issue, LayerCheckSummary, LengthIssue, SkewIssue } from './types'
+import type { CheckOptions, CheckResult, Issue, LayerCheckSummary, LengthIssue, Severity, SkewIssue } from './types'
 
 const RAD2DEG = 180 / Math.PI
 
@@ -14,7 +15,7 @@ export interface SegmentAnalysis {
   axis: 'H' | 'V'
 }
 
-export function analyzeSegment(s: Segment, mmPerUnit: number): SegmentAnalysis {
+export function analyzeSegment(s: Pick<Segment, 'x1' | 'y1' | 'x2' | 'y2'>, mmPerUnit: number): SegmentAnalysis {
   const dx = (s.x2 - s.x1) * mmPerUnit
   const dy = (s.y2 - s.y1) * mmPerUnit
   const lengthMm = Math.hypot(dx, dy)
@@ -41,78 +42,113 @@ export function checkLength(lengthMm: number, moduleMm: number, noiseMm: number)
   return Math.abs(deltaMm) > tol ? { actualMm: lengthMm, nearestMm, deltaMm } : null
 }
 
+/** 오류 목록에 담는 최대 개수 (종류별) */
+export const MAX_ISSUES = 150_000
+
+type Judgement =
+  | { kind: 'skip' }
+  | { kind: 'diagonal' }
+  | { kind: 'ok' }
+  | { kind: 'issue'; severity: Severity; length?: LengthIssue; skew?: SkewIssue }
+
+const SKIP: Judgement = { kind: 'skip' }
+const DIAGONAL: Judgement = { kind: 'diagonal' }
+const OK: Judgement = { kind: 'ok' }
+
+type Rules = Omit<CheckOptions, 'layers'>
+type Coords = Pick<Segment, 'x1' | 'y1' | 'x2' | 'y2'>
+
 /**
- * 정치수 / 미세 직교 오차 검사.
- * - 선택한 레이어의 검사 가능한 직선만 대상
- * - 직교 판정은 각도가 아니라 "끝점이 축에서 벗어난 거리"로 노이즈를 거른다
- *   (10m 선의 0.001° 는 0.17mm 차이 → 실제 작도 오차로 잡아야 함)
+ * 선 하나를 판정한다.
+ * 직교 판정은 각도가 아니라 "끝점이 축에서 벗어난 거리"로 노이즈를 거른다
+ * (10m 선의 0.001° 는 0.17mm 차이 → 실제 작도 오차로 잡아야 함)
  */
-export function runCheck(drawing: Drawing, opts: CheckOptions): CheckResult {
+export function judgeSegment(s: Coords, mmPerUnit: number, opts: Rules): Judgement {
+  const a = analyzeSegment(s, mmPerUnit)
+  if (a.lengthMm < opts.minLengthMm) return SKIP
+  const isExactOrtho = a.offsetMm <= opts.noiseMm
+  const isSkewed = !isExactOrtho && Math.abs(a.deviationDeg) <= opts.skewMaxDeg
+  if (!isExactOrtho && !isSkewed && opts.orthoOnly) return DIAGONAL
+
+  const length = checkLength(a.lengthMm, opts.moduleMm, opts.noiseMm) ?? undefined
+  if (!length && !isSkewed) return OK
+  const skew: SkewIssue | undefined = isSkewed
+    ? { angleDeg: a.angleDeg, deviationDeg: a.deviationDeg, offsetMm: a.offsetMm, axis: a.axis }
+    : undefined
+  return { kind: 'issue', severity: length ? 'error' : 'warning', length, skew }
+}
+
+/**
+ * 정치수 / 미세 직교 오차 검사. 선택한 레이어의 검사 가능한 직선만 대상.
+ * countOnly 면 레이어별 개수만 센다 (모든 레이어 미리보기용 — 오류 객체를 만들지 않아 메모리를 쓰지 않음).
+ */
+export function runCheck(drawing: Drawing, opts: CheckOptions, countOnly = false): CheckResult {
   const t0 = performance.now()
-  const issues: Issue[] = []
+  const { segments: g, strings } = drawing
   const perLayer: Record<string, LayerCheckSummary> = {}
-  let checkedCount = 0
-  let skippedDiagonal = 0
-  let nextId = 1
+  const summaries: (LayerCheckSummary | undefined)[] = new Array(strings.length)
+  for (const name of opts.layers) {
+    perLayer[name] = { checked: 0, errors: 0, warnings: 0, skippedDiagonal: 0 }
+  }
+  strings.forEach((name, i) => (summaries[i] = Object.hasOwn(perLayer, name) ? perLayer[name] : undefined))
 
-  for (const name of opts.layers) perLayer[name] = { checked: 0, errors: 0, warnings: 0, skippedDiagonal: 0 }
+  const errors: Issue[] = []
+  const warnings: Issue[] = []
+  let truncated = false
+  const p = { x1: 0, y1: 0, x2: 0, y2: 0 }
 
-  for (const s of drawing.segments) {
-    if (!s.checkable || !opts.layers.has(s.layer)) continue
-    const a = analyzeSegment(s, drawing.mmPerUnit)
-    if (a.lengthMm < opts.minLengthMm) continue
-
-    const absDev = Math.abs(a.deviationDeg)
-    const isExactOrtho = a.offsetMm <= opts.noiseMm
-    const isSkewed = !isExactOrtho && absDev <= opts.skewMaxDeg
-    const isDiagonal = !isExactOrtho && !isSkewed
-
-    const summary = (perLayer[s.layer] ??= { checked: 0, errors: 0, warnings: 0, skippedDiagonal: 0 })
-    if (isDiagonal && opts.orthoOnly) {
-      skippedDiagonal++
+  for (let i = 0; i < g.count; i++) {
+    const summary = summaries[g.layer[i]!]
+    if (!summary || (g.flags[i]! & CHECKABLE) === 0) continue
+    const o = i * 4
+    p.x1 = g.xy[o]!
+    p.y1 = g.xy[o + 1]!
+    p.x2 = g.xy[o + 2]!
+    p.y2 = g.xy[o + 3]!
+    const j = judgeSegment(p, drawing.mmPerUnit, opts)
+    if (j.kind === 'skip') continue
+    if (j.kind === 'diagonal') {
       summary.skippedDiagonal++
       continue
     }
-
     summary.checked++
-    checkedCount++
-
-    const length = checkLength(a.lengthMm, opts.moduleMm, opts.noiseMm) ?? undefined
-    const skew: SkewIssue | undefined = isSkewed
-      ? { angleDeg: a.angleDeg, deviationDeg: a.deviationDeg, offsetMm: a.offsetMm, axis: a.axis }
-      : undefined
-
-    if (!length && !skew) continue
-
-    const severity = length ? 'error' : 'warning'
-    if (severity === 'error') summary.errors++
+    if (j.kind === 'ok') continue
+    if (j.severity === 'error') summary.errors++
     else summary.warnings++
+    if (countOnly) continue
 
-    issues.push({
-      id: nextId++,
-      segmentId: s.id,
-      layer: s.layer,
-      handle: s.handle,
-      blockPath: s.blockPath,
-      xref: s.xref,
-      severity,
-      length,
-      skew,
-      x: (s.x1 + s.x2) / 2,
-      y: (s.y1 + s.y2) / 2,
-      sizeUnits: Math.hypot(s.x2 - s.x1, s.y2 - s.y1)
+    const list = j.severity === 'error' ? errors : warnings
+    if (list.length >= MAX_ISSUES) {
+      truncated = true
+      continue
+    }
+    list.push({
+      id: 0,
+      segmentId: i,
+      layer: strings[g.layer[i]!]!,
+      handle: strings[g.handle[i]!]!,
+      blockPath: strings[g.block[i]!] || undefined,
+      xref: strings[g.xref[i]!] || undefined,
+      severity: j.severity,
+      length: j.length,
+      skew: j.skew,
+      x: (p.x1 + p.x2) / 2,
+      y: (p.y1 + p.y2) / 2,
+      sizeUnits: Math.hypot(p.x2 - p.x1, p.y2 - p.y1)
     })
   }
 
   // 오류(빨강) 먼저, 그다음 레이어 → 위치 순
-  issues.sort(
-    (p, q) =>
-      (p.severity === q.severity ? 0 : p.severity === 'error' ? -1 : 1) ||
-      p.layer.localeCompare(q.layer) ||
-      q.y - p.y ||
-      p.x - q.x
-  )
+  const rank = new Map([...opts.layers].sort((a, b) => a.localeCompare(b)).map((n, i) => [n, i]))
+  const order = (a: Issue, b: Issue): number => rank.get(a.layer)! - rank.get(b.layer)! || b.y - a.y || a.x - b.x
+  const issues = errors.sort(order).concat(warnings.sort(order))
   issues.forEach((it, i) => (it.id = i + 1))
 
-  return { issues, checkedCount, skippedDiagonal, perLayer, elapsedMs: Math.round(performance.now() - t0) }
+  let checkedCount = 0
+  let skippedDiagonal = 0
+  for (const s of Object.values(perLayer)) {
+    checkedCount += s.checked
+    skippedDiagonal += s.skippedDiagonal
+  }
+  return { issues, truncated, checkedCount, skippedDiagonal, perLayer, elapsedMs: Math.round(performance.now() - t0) }
 }

@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Issue } from '@core/check/types'
 import type { Bounds, Drawing, Segment } from '@core/model/types'
 import { fmt } from '@core/check/export'
+import { segmentAt } from '@core/model/geometry'
 import { drawScene } from '../canvas/draw'
 import { hitTestSegment, type Scene } from '../canvas/scene'
 import { Viewport } from '../canvas/viewport'
@@ -56,6 +57,7 @@ export function CadViewer(props: Props): React.JSX.Element {
         checked: p.checked,
         // 아무 레이어도 고르지 않았을 때는 전부 또렷하게
         dimUnchecked: p.dimUnchecked && p.checked.size > 0,
+        segments: p.drawing.segments,
         issues: p.issues,
         doneIds: p.doneIds,
         selectedIssue: p.selectedIssue,
@@ -72,7 +74,7 @@ export function CadViewer(props: Props): React.JSX.Element {
   useImperativeHandle(props.ref, () => ({
     fitAll,
     zoomToIssue(issue: Issue) {
-      const seg = propsRef.current.scene.segById.get(issue.segmentId)
+      const seg = segmentAt(propsRef.current.drawing, issue.segmentId)
       if (!seg) return
       const mm = propsRef.current.drawing.mmPerUnit
       // 선 길이의 3배, 최소 3m 범위를 보여준다

@@ -1,5 +1,6 @@
 import type { Issue } from '@core/check/types'
 import { fmt } from '@core/check/export'
+import type { SegmentData } from '@core/model/geometry'
 import type { Segment } from '@core/model/types'
 import type { Scene } from './scene'
 import type { Viewport } from './viewport'
@@ -18,6 +19,7 @@ export interface DrawOptions {
   checked: ReadonlySet<string>
   /** 비검사 레이어를 흐리게 */
   dimUnchecked: boolean
+  segments: SegmentData
   issues: readonly Issue[]
   /** 수정완료로 표시한 선 (초록) */
   doneIds: ReadonlySet<number>
@@ -95,7 +97,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
   }
   ctx.globalAlpha = 1
 
-  drawIssues(ctx, vp, scene, o)
+  drawIssues(ctx, vp, o)
 
   // 오류가 아닌 선을 클릭했을 때만 파란색 강조 (오류 선은 빨강/주황 유지)
   if (o.selectedSegment && o.selectedSegment.id !== o.selectedIssue?.segmentId) {
@@ -104,27 +106,45 @@ export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
   }
 }
 
-function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o: DrawOptions): void {
+function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): void {
   const vb = vp.visibleBounds()
+  const { xy } = o.segments
   // 수정완료(초록) → 주황 → 빨강 순으로 그려 남은 오류가 항상 위에 보이게
   for (const kind of ['done', 'warning', 'error'] as const) {
     ctx.strokeStyle = COLORS[kind]
     ctx.lineWidth = 2.5
     ctx.beginPath()
     const rings: [number, number][] = []
+    // 축소해서 보면 링이 수만 개 겹치므로 화면 4px 칸마다 하나만 그린다
+    const ringCells = new Set<number>()
+    let pending = 0
     for (const it of o.issues) {
       if ((o.doneIds.has(it.segmentId) ? 'done' : it.severity) !== kind || o.hidden.has(it.layer)) continue
-      const seg = scene.segById.get(it.segmentId)
-      if (!seg) continue
+      const i = it.segmentId * 4
+      const x1 = xy[i]!, y1 = xy[i + 1]!, x2 = xy[i + 2]!, y2 = xy[i + 3]!
       if (it.x < vb.minX || it.x > vb.maxX || it.y < vb.minY || it.y > vb.maxY) {
         // 중점이 화면 밖이어도 선이 걸쳐 있을 수 있으니 bbox 로 한 번 더 확인
-        if (Math.max(seg.x1, seg.x2) < vb.minX || Math.min(seg.x1, seg.x2) > vb.maxX) continue
-        if (Math.max(seg.y1, seg.y2) < vb.minY || Math.min(seg.y1, seg.y2) > vb.maxY) continue
+        if (Math.max(x1, x2) < vb.minX || Math.min(x1, x2) > vb.maxX) continue
+        if (Math.max(y1, y2) < vb.minY || Math.min(y1, y2) > vb.maxY) continue
       }
-      ctx.moveTo(vp.toScreenX(seg.x1), vp.toScreenY(seg.y1))
-      ctx.lineTo(vp.toScreenX(seg.x2), vp.toScreenY(seg.y2))
+      const px = it.sizeUnits * vp.scale
       // 축소해서 보면 선이 작아 안 보이므로 링 표시
-      if (it.sizeUnits * vp.scale < 24) rings.push([vp.toScreenX(it.x), vp.toScreenY(it.y)])
+      if (px < 24) {
+        const rx = vp.toScreenX(it.x), ry = vp.toScreenY(it.y)
+        const cell = Math.round(rx / 4) * 100_000 + Math.round(ry / 4)
+        if (!ringCells.has(cell)) {
+          ringCells.add(cell)
+          rings.push([rx, ry])
+        }
+        if (px < 1) continue
+      }
+      ctx.moveTo(vp.toScreenX(x1), vp.toScreenY(y1))
+      ctx.lineTo(vp.toScreenX(x2), vp.toScreenY(y2))
+      if (++pending >= PATH_CHUNK) {
+        ctx.stroke()
+        ctx.beginPath()
+        pending = 0
+      }
     }
     ctx.stroke()
     ctx.lineWidth = 1.5
@@ -138,7 +158,7 @@ function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o
 
   const sel = o.selectedIssue
   if (sel) {
-    const seg = scene.segById.get(sel.segmentId)
+    const seg = o.selectedSegment
     if (seg) {
       const done = o.doneIds.has(sel.segmentId)
       const color = done ? COLORS.done : COLORS[sel.severity]

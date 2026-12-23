@@ -3,9 +3,9 @@ import type { OpenedFile, UpdateStatus } from '@shared/ipc'
 import type { Drawing, Segment } from '@core/model/types'
 import { unitsLabel } from '@core/model/types'
 import { runCheck } from '@core/check/engine'
-import { selectLayers } from '@core/check/select'
+import { segmentAt } from '@core/model/geometry'
 import { DEFAULT_CHECK_OPTIONS, type CheckOptions, type Issue } from '@core/check/types'
-import { filterIssues, layerProgress, segmentKey, type SeverityFilter, type StatusFilter } from '@core/check/done'
+import { filterIssues, findDoneIds, layerProgress, segmentKey, type SeverityFilter, type StatusFilter } from '@core/check/done'
 import { issuesToCsv } from '@core/check/export'
 import { createSampleDrawing } from '@core/sample/sampleDrawing'
 import { errorText, parseDrawing } from './services/cadParser'
@@ -18,8 +18,6 @@ import { Inspector } from './components/Inspector'
 import { XrefStatus } from './components/XrefStatus'
 
 type Opts = Omit<CheckOptions, 'layers'>
-
-const NO_IDS: ReadonlySet<number> = new Set()
 
 export default function App(): React.JSX.Element {
   const [version, setVersion] = useState('')
@@ -123,38 +121,33 @@ export default function App(): React.JSX.Element {
   const scene = useMemo(() => (drawing ? buildScene(drawing) : null), [drawing])
   // 모든 레이어를 한 번에 검사 → 레이어 패널에 오류 개수 미리보기
   const fullResult = useMemo(
-    () => (drawing ? runCheck(drawing, { ...opts, layers: new Set(drawing.layers.map((l) => l.name)) }) : null),
+    () => (drawing ? runCheck(drawing, { ...opts, layers: new Set(drawing.layers.map((l) => l.name)) }, true) : null),
     [drawing, opts]
   )
   // 오류 목록·도면 강조·CSV 는 체크한 레이어만
-  const result = useMemo(() => (fullResult ? selectLayers(fullResult, checked) : null), [fullResult, checked])
-  // 수정완료 표시: 저장된 키 → 이번 검사 결과의 선 id
-  const doneIds = useMemo(() => {
-    if (!fullResult || !scene || doneKeys.size === 0) return NO_IDS
-    const ids = new Set<number>()
-    for (const i of fullResult.issues) {
-      const seg = scene.segById.get(i.segmentId)
-      if (seg && doneKeys.has(segmentKey(seg))) ids.add(i.segmentId)
-    }
-    return ids
-  }, [fullResult, scene, doneKeys])
+  const result = useMemo(() => (drawing ? runCheck(drawing, { ...opts, layers: checked }) : null), [drawing, opts, checked])
+  // 수정완료 표시: 저장된 키 → 이번 도면의 선 번호
+  const doneIds = useMemo(() => (drawing ? findDoneIds(drawing, doneKeys) : new Set<number>()), [drawing, doneKeys])
   const progress = useMemo(
-    () => (fullResult ? layerProgress(fullResult.perLayer, fullResult.issues, doneIds) : undefined),
-    [fullResult, doneIds]
+    () => (drawing && fullResult ? layerProgress(drawing, fullResult.perLayer, opts, doneIds) : undefined),
+    [drawing, fullResult, opts, doneIds]
   )
   const listed = useMemo(
     () => (result ? filterIssues(result.issues, filter, status, doneIds) : []),
     [result, filter, status, doneIds]
   )
-  const selectedSegment: Segment | null = (selSegId != null && scene?.segById.get(selSegId)) || null
+  const selectedSegment = useMemo<Segment | null>(
+    () => (selSegId != null && drawing ? segmentAt(drawing, selSegId) : null),
+    [drawing, selSegId]
+  )
   const selectedIssue = useMemo(
     () => (selSegId != null ? result?.issues.find((i) => i.segmentId === selSegId) ?? null : null),
     [result, selSegId]
   )
 
   const toggleDone = (segmentId: number): void => {
-    const seg = scene?.segById.get(segmentId)
-    if (!seg || !drawing) return
+    const seg = drawing && segmentAt(drawing, segmentId)
+    if (!seg) return
     const key = segmentKey(seg)
     const next = new Set(doneKeys)
     if (!next.delete(key)) next.add(key)
@@ -273,7 +266,7 @@ export default function App(): React.JSX.Element {
           <span className="font-semibold text-cad-text">{drawing.name}</span>
           <span>단위 {unitsLabel(drawing.insUnits)}</span>
           <span>
-            선 {drawing.segments.length.toLocaleString()} · 호/원 {drawing.arcs.length.toLocaleString()} · 블록{' '}
+            선 {drawing.segments.count.toLocaleString()} · 호/원 {drawing.arcs.count.toLocaleString()} · 블록{' '}
             {drawing.stats.insertCount.toLocaleString()}
           </span>
           {drawing.source !== 'sample' && <span>분석 {(drawing.stats.parseMs / 1000).toFixed(1)}초</span>}

@@ -75,6 +75,8 @@ export interface LayerCheckSummary {
 
 export interface CheckResult {
   issues: Issue[]
+  /** 오류가 너무 많아 issues 에 일부만 담았으면 true (perLayer 개수는 항상 정확) */
+  truncated: boolean
   /** 검사한 선분 수 */
   checkedCount: number
   /** 직교만 검사 옵션 때문에 건너뛴 사선 수 */

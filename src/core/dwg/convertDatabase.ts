@@ -105,7 +105,7 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
   let unnamedInserts = 0
 
   const visit = (e: DwgEntity, ctx: Ctx): void => {
-    if (e.isInPaperSpace) return
+    if (e.isInPaperSpace || builder.full) return
     const raw = e.layer || '0'
     const layer = raw === '0' ? (ctx.parentLayer ?? '0') : layerName(ctx.scope.prefix, raw)
     const meta: ShapeMeta = {
@@ -208,7 +208,7 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
         const scope = child ? scopeOf(child, `${ins.name}|`) : ctx.scope
 
         for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
+          for (let c = 0; c < cols && !builder.full; c++) {
             // T(삽입점) · R(회전) · T(배열 오프셋) · S(축척) · T(-기준점)
             let local = translate(ins.insertionPoint.x, ins.insertionPoint.y)
             local = multiply(local, rotate(ins.rotation || 0))

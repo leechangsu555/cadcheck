@@ -4,6 +4,8 @@
  * 검증 엔진과 캔버스 렌더러는 이 모델만 사용한다.
  */
 
+import type { ArcData, SegmentData } from './geometry'
+
 export type SourceKind = 'LINE' | 'LWPOLYLINE' | 'POLYLINE' | 'ARC' | 'CIRCLE'
 
 export interface Bounds {
@@ -37,21 +39,6 @@ export interface Segment {
   y2: number
 }
 
-/** 호/원 (원은 start=0, end=2π). 각도는 라디안, 반시계 방향 */
-export interface ArcShape {
-  id: number
-  layer: string
-  source: SourceKind
-  handle: string
-  blockPath?: string
-  xref?: string
-  cx: number
-  cy: number
-  r: number
-  start: number
-  end: number
-}
-
 export interface LayerInfo {
   name: string
   /** #rrggbb */
@@ -82,8 +69,10 @@ export interface Drawing {
   /** 도면 1단위가 몇 mm 인지 (단위 없음이면 mm 로 가정) */
   mmPerUnit: number
   layers: LayerInfo[]
-  segments: Segment[]
-  arcs: ArcShape[]
+  segments: SegmentData
+  arcs: ArcData
+  /** segments/arcs 가 번호로 가리키는 문자열 표 */
+  strings: string[]
   bounds: Bounds
   stats: {
     parseMs: number

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CheckResult, Issue } from '@core/check/types'
 import { filterIssues, type SeverityFilter, type StatusFilter } from '@core/check/done'
+import { MAX_ISSUES } from '@core/check/engine'
 import { fmt, issueKindLabel, zoomCommand } from '@core/check/export'
 
 const MAX_CARDS = 1000
@@ -65,6 +66,11 @@ export function IssueList(p: Props): React.JSX.Element {
           <div className="text-xs text-cad-muted">
             검사한 선 {p.result.checkedCount.toLocaleString()}개
             {p.result.skippedDiagonal > 0 && ` · 사선 제외 ${p.result.skippedDiagonal.toLocaleString()}`}
+            {p.result.truncated && (
+              <p className="mt-1 text-cad-warn">
+                오류가 너무 많아 종류별로 {MAX_ISSUES.toLocaleString()}건까지만 담았습니다. 레이어를 나눠서 검사하세요.
+              </p>
+            )}
           </div>
         )}
       </div>

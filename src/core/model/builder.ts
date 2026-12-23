@@ -1,4 +1,5 @@
-import type { ArcShape, Bounds, Drawing, LayerInfo, Segment, SourceKind } from './types'
+import { CHECKABLE, SOURCES } from './geometry'
+import type { Bounds, Drawing, LayerInfo, SourceKind } from './types'
 import { mmPerUnitOf } from './types'
 
 export interface ShapeMeta {
@@ -18,18 +19,56 @@ export interface PolyVertex {
 
 const TWO_PI = Math.PI * 2
 
+/** 한 도면에서 다루는 선+호 최대 개수. 넘으면 나머지는 버리고 경고한다 (메모리 부족으로 멈추는 것 방지) */
+export const MAX_SHAPES = 12_000_000
+
+type Column = Float64Array | Uint32Array | Int32Array | Uint8Array
+
+/** 필요한 만큼 자라는 숫자 배열 */
+class Grow<T extends Column> {
+  private n = 0
+  constructor(private a: T) {}
+  push(v: number): void {
+    if (this.n === this.a.length) {
+      const next = new (this.a.constructor as new (len: number) => T)(Math.ceil(this.n * 1.6) + 1024)
+      next.set(this.a as never)
+      this.a = next
+    }
+    this.a[this.n++] = v
+  }
+  /** 남는 자리를 잘라 낸 배열 */
+  done(): T {
+    const out = this.a.slice(0, this.n) as T
+    this.a = this.a.slice(0, 0) as T
+    return out
+  }
+}
+
 /**
  * 파서(DWG)와 내장 샘플이 함께 쓰는 도면 조립기.
  * 좌표는 이미 월드 좌표로 변환된 값을 받는다.
  */
 export class DrawingBuilder {
-  readonly segments: Segment[] = []
-  readonly arcs: ArcShape[] = []
+  private readonly seg = {
+    xy: new Grow(new Float64Array(0)),
+    layer: new Grow(new Uint32Array(0)),
+    handle: new Grow(new Uint32Array(0)),
+    block: new Grow(new Uint32Array(0)),
+    xref: new Grow(new Uint32Array(0)),
+    segIndex: new Grow(new Int32Array(0)),
+    flags: new Grow(new Uint8Array(0))
+  }
+  private readonly arc = { geom: new Grow(new Float64Array(0)), layer: new Grow(new Uint32Array(0)) }
+  private segCount = 0
+  private arcCount = 0
+  private readonly strings: string[] = ['']
+  private readonly stringIds = new Map<string, number>([['', 0]])
+  /** 최대 개수에 도달해 더 이상 담지 않음 */
+  full = false
   readonly warnings: string[] = []
   readonly skipped: Record<string, number> = {}
   insertCount = 0
   private readonly layerMap = new Map<string, LayerInfo>()
-  private nextId = 1
   private b: Bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
 
   defineLayer(name: string, color = '#ffffff', off = false, frozen = false): void {
@@ -41,6 +80,23 @@ export class DrawingBuilder {
   private layer(name: string): LayerInfo {
     this.defineLayer(name)
     return this.layerMap.get(name)!
+  }
+
+  private intern(s: string | undefined): number {
+    if (!s) return 0
+    let id = this.stringIds.get(s)
+    if (id === undefined) {
+      id = this.strings.length
+      this.strings.push(s)
+      this.stringIds.set(s, id)
+    }
+    return id
+  }
+
+  private hasRoom(): boolean {
+    if (this.segCount + this.arcCount < MAX_SHAPES) return true
+    this.full = true
+    return false
   }
 
   private grow(x: number, y: number): void {
@@ -55,16 +111,34 @@ export class DrawingBuilder {
   }
 
   addLine(meta: ShapeMeta, x1: number, y1: number, x2: number, y2: number, checkable = true, segIndex?: number): void {
-    if (![x1, y1, x2, y2].every(Number.isFinite)) return
-    this.segments.push({ id: this.nextId++, ...meta, segIndex, checkable, x1, y1, x2, y2 })
+    if (![x1, y1, x2, y2].every(Number.isFinite) || !this.hasRoom()) return
+    const s = this.seg
+    s.xy.push(x1)
+    s.xy.push(y1)
+    s.xy.push(x2)
+    s.xy.push(y2)
+    s.layer.push(this.intern(meta.layer))
+    s.handle.push(this.intern(meta.handle))
+    s.block.push(this.intern(meta.blockPath))
+    s.xref.push(this.intern(meta.xref))
+    s.segIndex.push(segIndex ?? -1)
+    s.flags.push(SOURCES.indexOf(meta.source) | (checkable ? CHECKABLE : 0))
+    this.segCount++
     this.layer(meta.layer).segmentCount++
     this.grow(x1, y1)
     this.grow(x2, y2)
   }
 
   addArc(meta: ShapeMeta, cx: number, cy: number, r: number, start: number, end: number): void {
-    if (![cx, cy, r, start, end].every(Number.isFinite) || r <= 0) return
-    this.arcs.push({ id: this.nextId++, ...meta, cx, cy, r, start, end })
+    if (![cx, cy, r, start, end].every(Number.isFinite) || r <= 0 || !this.hasRoom()) return
+    const g = this.arc.geom
+    g.push(cx)
+    g.push(cy)
+    g.push(r)
+    g.push(start)
+    g.push(end)
+    this.arc.layer.push(this.intern(meta.layer))
+    this.arcCount++
     this.layer(meta.layer).arcCount++
     // 경계는 원 전체로 근사 (전체보기용이라 충분)
     this.grow(cx - r, cy - r)
@@ -95,14 +169,28 @@ export class DrawingBuilder {
 
   build(name: string, source: Drawing['source'], insUnits: number, parseMs: number): Drawing {
     const hasGeometry = Number.isFinite(this.b.minX)
+    if (this.full) {
+      this.warnings.push(`도형이 너무 많아 처음 ${MAX_SHAPES.toLocaleString()}개만 읽었습니다. 나머지는 표시·검사하지 않습니다.`)
+    }
+    const s = this.seg
     return {
       name,
       source,
       insUnits,
       mmPerUnit: mmPerUnitOf(insUnits),
       layers: [...this.layerMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
-      segments: this.segments,
-      arcs: this.arcs,
+      segments: {
+        count: this.segCount,
+        xy: s.xy.done(),
+        layer: s.layer.done(),
+        handle: s.handle.done(),
+        block: s.block.done(),
+        xref: s.xref.done(),
+        segIndex: s.segIndex.done(),
+        flags: s.flags.done()
+      },
+      arcs: { count: this.arcCount, geom: this.arc.geom.done(), layer: this.arc.layer.done() },
+      strings: this.strings,
       bounds: hasGeometry ? { ...this.b } : { minX: 0, minY: 0, maxX: 1000, maxY: 1000 },
       stats: { parseMs, skipped: this.skipped, insertCount: this.insertCount },
       warnings: this.warnings,
