@@ -52,31 +52,28 @@ jobs:
       - name: Build (electron-vite)
         run: npm run build
 
-      - name: Package installer (no publish)
-        if: env.IS_RELEASE != 'true'
+      # 업로드는 아래에서 직접 하므로 여기서는 설치파일과 latest.yml 만 만든다
+      - name: Package installer
         run: npx electron-builder --win --publish never
 
-      # electron-builder 가 파일 여러 개를 동시에 올리면서 같은 태그의 릴리즈를 2개 만드는 경우가 있어
-      # 먼저 초안(draft) 릴리즈를 하나만 만들어 두고, 모든 파일이 올라간 뒤 정식 공개한다.
-      - name: Create draft release
+      # 초안(draft) 릴리즈 하나를 만들고 파일을 순서대로 올린 뒤, 다 올라가면 정식 공개한다.
+      # - electron-builder 의 동시 업로드로 릴리즈가 2개 생기던 문제를 막는다
+      # - 설치파일(.exe)이 항상 첫 번째 첨부 파일이 된다
+      # - 본문은 docs/releases/<태그>.md 를 쓴다 (없으면 태그 이름만)
+      - name: Publish to GitHub Releases
         if: env.IS_RELEASE == 'true'
         shell: bash
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --draft --title "CADCheck $GITHUB_REF_NAME" --notes "CADCheck $GITHUB_REF_NAME"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Package & upload to the draft release
-        if: env.IS_RELEASE == 'true'
-        run: npx electron-builder --win --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish release (설치된 앱이 이때부터 업데이트를 감지)
-        if: env.IS_RELEASE == 'true'
-        shell: bash
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES="docs/releases/$GITHUB_REF_NAME.md"
+          [ -f "$NOTES" ] || { NOTES="$RUNNER_TEMP/notes.md"; echo "CADCheck $GITHUB_REF_NAME" > "$NOTES"; }
+          EXE="dist/CADCheck-Setup-$VERSION.exe"
+          ls -l "$EXE" "$EXE.blockmap" dist/latest.yml
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "CADCheck $GITHUB_REF_NAME" --notes-file "$NOTES"
+          gh release upload "$GITHUB_REF_NAME" "$EXE"
+          gh release upload "$GITHUB_REF_NAME" "$EXE.blockmap"
+          gh release upload "$GITHUB_REF_NAME" dist/latest.yml
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

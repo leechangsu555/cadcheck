@@ -29,4 +29,4 @@ nsis:
 # owner/repo 는 package.json 의 "repository" 에서 자동으로 읽는다.
 publish:
   provider: github
-  releaseType: draft      # 워크플로가 초안에 파일을 모두 올린 뒤 정식 공개함 (release.yml 참고)
+  # 업로드는 release.yml 이 직접 한다. 이 설정은 앱이 업데이트를 확인할 주소와 latest.yml 생성에 쓰인다
