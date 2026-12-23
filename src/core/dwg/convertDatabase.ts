@@ -2,7 +2,6 @@ import type {
   DwgArcEntity,
   DwgBlockRecordTableEntry,
   DwgCircleEntity,
-  DwgDatabase,
   DwgEntity,
   DwgInsertEntity,
   DwgLineEntity,
@@ -13,6 +12,7 @@ import type {
 import { DrawingBuilder, type ShapeMeta } from '../model/builder'
 import type { Drawing } from '../model/types'
 import { aciToHex, trueColorToHex } from './aci'
+import type { CadDoc } from './xref'
 import {
   IDENTITY,
   apply,
@@ -39,7 +39,18 @@ const PLINE_CLOSED = 1
 const PLINE_CURVE_OR_SPLINE_FIT = 2 | 4
 const PLINE_MESH = 16 | 64
 
+/** 도면(본 도면 또는 외부 참조) 1개를 펼칠 때 필요한 정보 */
+interface DocScope {
+  doc: CadDoc
+  blocks: Map<string, DwgBlockRecordTableEntry>
+  /** 외부 참조 레이어 접두어 — AutoCAD 와 같은 "참조이름|" (본 도면은 '') */
+  prefix: string
+}
+
 interface Ctx {
+  scope: DocScope
+  /** 외부 참조 안의 객체라면 그 파일 이름 */
+  xref?: string
   matrix: Mat2D
   /** 블록 안 "0" 레이어 객체가 물려받을 INSERT 의 레이어 */
   parentLayer?: string
@@ -52,32 +63,57 @@ interface Ctx {
 
 /**
  * libredwg-web 의 DwgDatabase(모델 공간) → CADCheck Drawing.
- * INSERT 는 재귀적으로 펼쳐 모든 도형을 월드 좌표로 변환한다.
+ * INSERT 와 외부 참조(XREF)는 재귀적으로 펼쳐 모든 도형을 본 도면의 월드 좌표로 변환한다.
  */
-export function convertDatabase(db: DwgDatabase, name: string, source: Drawing['source'], parseMs: number): Drawing {
+export function convertDatabase(root: CadDoc, name: string, source: Drawing['source'], parseMs: number): Drawing {
   const builder = new DrawingBuilder()
+  const { db } = root
 
-  for (const layer of db.tables.LAYER?.entries ?? []) {
-    const color = layer.colorIndex > 0 && layer.colorIndex < 256
-      ? aciToHex(layer.colorIndex)
-      : layer.color > 0 ? trueColorToHex(layer.color) : '#ffffff'
-    builder.defineLayer(layer.name, color, !!layer.off || layer.colorIndex < 0, !!layer.frozen)
+  // 레이어 이름은 대소문자를 구분하지 않는다. (블록 "02 furniture" ↔ 레이어 "02 Furniture|A-Wall")
+  // 먼저 정의된 이름을 대표로 쓰므로, 본 도면이 참조 레이어에 지정한 색·끄기 상태가 우선한다.
+  const canonical = new Map<string, string>()
+  const layerName = (prefix: string, raw: string): string => {
+    const full = prefix + raw
+    const key = full.toLowerCase()
+    const known = canonical.get(key)
+    if (known !== undefined) return known
+    canonical.set(key, full)
+    return full
   }
 
-  const blocks = new Map<string, DwgBlockRecordTableEntry>()
-  for (const br of db.tables.BLOCK_RECORD?.entries ?? []) blocks.set(br.name, br)
+  const openScope = (doc: CadDoc, prefix: string): DocScope => {
+    for (const layer of doc.db.tables.LAYER?.entries ?? []) {
+      // 참조 도면이 다시 참조하는 레이어("B|벽")는 그 참조를 펼칠 때 등록된다. "0" 은 삽입 레이어를 따른다
+      if (prefix && (layer.name.includes('|') || layer.name === '0')) continue
+      const color = layer.colorIndex > 0 && layer.colorIndex < 256
+        ? aciToHex(layer.colorIndex)
+        : layer.color > 0 ? trueColorToHex(layer.color) : '#ffffff'
+      builder.defineLayer(layerName(prefix, layer.name), color, !!layer.off || layer.colorIndex < 0, !!layer.frozen)
+    }
+    const blocks = new Map<string, DwgBlockRecordTableEntry>()
+    for (const br of doc.db.tables.BLOCK_RECORD?.entries ?? []) blocks.set(br.name, br)
+    return { doc, blocks, prefix }
+  }
+  const scopes = new Map<string, DocScope>()
+  const scopeOf = (doc: CadDoc, prefix: string): DocScope => {
+    const key = `${prefix.toLowerCase()}\n${doc.filePath}`
+    let s = scopes.get(key)
+    if (!s) scopes.set(key, (s = openScope(doc, prefix)))
+    return s
+  }
 
-  const xrefWarned = new Set<string>()
   let unnamedInserts = 0
 
   const visit = (e: DwgEntity, ctx: Ctx): void => {
     if (e.isInPaperSpace) return
-    const layer = e.layer === '0' && ctx.parentLayer ? ctx.parentLayer : (e.layer || '0')
+    const raw = e.layer || '0'
+    const layer = raw === '0' ? (ctx.parentLayer ?? '0') : layerName(ctx.scope.prefix, raw)
     const meta: ShapeMeta = {
       layer,
       source: 'LINE',
       handle: ctx.rootHandle ?? e.handle,
-      blockPath: ctx.blockPath
+      blockPath: ctx.blockPath,
+      xref: ctx.xref
     }
 
     switch (e.type) {
@@ -144,16 +180,15 @@ export function convertDatabase(db: DwgDatabase, name: string, source: Drawing['
           unnamedInserts++
           return
         }
-        const block = blocks.get(ins.name)
-        if (!block) return builder.skip(`INSERT(블록 없음)`)
-        if ((block.flags & 4) !== 0 || block.entities.length === 0) {
-          if ((block.flags & 4) !== 0 && !xrefWarned.has(ins.name)) {
-            xrefWarned.add(ins.name)
-            builder.warnings.push(`외부 참조(XREF) "${ins.name}" 는 도면에 포함되어 있지 않아 검사하지 않습니다.`)
-          }
-          return
-        }
-        if (ctx.depth >= MAX_BLOCK_DEPTH || ctx.visiting.has(ins.name)) {
+        const child = ctx.scope.doc.children.get(ins.name.toLowerCase())
+        const block = ctx.scope.blocks.get(ins.name)
+        if (!child && !block) return builder.skip(`INSERT(블록 없음)`)
+        const content = child ? child.db.entities : block!.entities
+        // 찾지 못한 외부 참조는 Drawing.xrefs 로 따로 알려준다
+        if (content.length === 0) return
+        // 블록 이름은 도면마다 따로이므로 파일 경로까지 묶어 순환을 검사한다
+        const visitKey = child ? `xref:${child.filePath}` : `${ctx.scope.doc.filePath}:${ins.name}`
+        if (ctx.depth >= MAX_BLOCK_DEPTH || ctx.visiting.has(visitKey)) {
           builder.warnings.push(`블록 "${ins.name}" 이(가) 너무 깊게 중첩되었거나 자기 자신을 포함해 건너뜁니다.`)
           return
         }
@@ -165,10 +200,12 @@ export function convertDatabase(db: DwgDatabase, name: string, source: Drawing['
           return
         }
 
-        const base = block.basePoint ?? { x: 0, y: 0 }
+        const childBase = child?.db.header?.INSBASE as { x: number; y: number } | undefined
+        const base = (child ? childBase : block!.basePoint) ?? { x: 0, y: 0 }
         const ocs = multiply(ctx.matrix, ocsMatrix(ins.extrusionDirection))
-        const visiting = new Set(ctx.visiting).add(ins.name)
+        const visiting = new Set(ctx.visiting).add(visitKey)
         const childPath = ctx.blockPath ? `${ctx.blockPath}>${ins.name}` : ins.name
+        const scope = child ? scopeOf(child, `${ins.name}|`) : ctx.scope
 
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
@@ -179,14 +216,17 @@ export function convertDatabase(db: DwgDatabase, name: string, source: Drawing['
             local = multiply(local, scale(ins.xScale || 1, ins.yScale || 1))
             local = multiply(local, translate(-base.x, -base.y))
             const childCtx: Ctx = {
+              scope,
               matrix: multiply(ocs, local),
               parentLayer: layer,
-              rootHandle: ctx.rootHandle ?? ins.handle,
-              blockPath: childPath,
+              // 외부 참조 안에서는 "그 파일을 열었을 때" 찾을 수 있는 핸들·블록 경로를 쓴다
+              xref: child ? child.fileName : ctx.xref,
+              rootHandle: child ? undefined : (ctx.rootHandle ?? ins.handle),
+              blockPath: child ? undefined : childPath,
               depth: ctx.depth + 1,
               visiting
             }
-            for (const child of block.entities) visit(child, childCtx)
+            for (const c2 of content) visit(c2, childCtx)
           }
         }
         return
@@ -197,11 +237,21 @@ export function convertDatabase(db: DwgDatabase, name: string, source: Drawing['
     }
   }
 
-  const rootCtx: Ctx = { matrix: IDENTITY, depth: 0, visiting: new Set() }
+  const rootCtx: Ctx = {
+    scope: scopeOf(root, ''),
+    matrix: IDENTITY,
+    depth: 0,
+    visiting: new Set([`xref:${root.filePath}`])
+  }
   for (const e of db.entities) visit(e, rootCtx)
 
   if (unnamedInserts > 0) {
     builder.warnings.push(`이름을 읽지 못한 블록 참조 ${unnamedInserts}개를 건너뛰었습니다.`)
+  }
+
+  const clips = db.objects?.SPATIAL_FILTER?.length ?? 0
+  if (clips > 0) {
+    builder.warnings.push(`XCLIP 으로 잘라낸 참조/블록 ${clips}개는 잘리지 않은 전체 모습으로 표시·검사합니다.`)
   }
 
   return builder.build(name, source, Number(db.header?.INSUNITS ?? 0), parseMs)

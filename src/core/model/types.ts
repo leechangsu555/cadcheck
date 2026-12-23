@@ -22,6 +22,8 @@ export interface Segment {
   handle: string
   /** 블록 안의 객체라면 블록 이름 경로 (예: "DOOR-900>FRAME") */
   blockPath?: string
+  /** 외부 참조 안의 객체라면 그 파일 이름 (수정하려면 이 파일을 열어야 함) */
+  xref?: string
   /** 폴리선이라면 몇 번째 구간인지 (0부터) */
   segIndex?: number
   /**
@@ -42,6 +44,7 @@ export interface ArcShape {
   source: SourceKind
   handle: string
   blockPath?: string
+  xref?: string
   cx: number
   cy: number
   r: number
@@ -57,6 +60,18 @@ export interface LayerInfo {
   frozen: boolean
   segmentCount: number
   arcCount: number
+}
+
+export interface XrefInfo {
+  name: string
+  /** 도면에 저장된 경로 */
+  savedPath: string
+  status: 'loaded' | 'missing' | 'unloaded' | 'error'
+  /** 실제로 읽은 파일 경로 */
+  filePath?: string
+  /** 이 참조를 가진 도면 파일 이름 */
+  host: string
+  message?: string
 }
 
 export interface Drawing {
@@ -77,6 +92,8 @@ export interface Drawing {
     insertCount: number
   }
   warnings: string[]
+  /** 외부 참조 목록과 읽기 결과 */
+  xrefs: XrefInfo[]
 }
 
 export const EMPTY_BOUNDS: Bounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 }

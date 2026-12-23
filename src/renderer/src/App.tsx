@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { UpdateStatus } from '@shared/ipc'
+import type { OpenedFile, UpdateStatus } from '@shared/ipc'
 import type { Drawing, Segment } from '@core/model/types'
 import { unitsLabel } from '@core/model/types'
 import { runCheck } from '@core/check/engine'
 import { selectLayers } from '@core/check/select'
 import { DEFAULT_CHECK_OPTIONS, type CheckOptions, type Issue } from '@core/check/types'
+import { filterIssues, layerProgress, segmentKey, type SeverityFilter, type StatusFilter } from '@core/check/done'
 import { issuesToCsv } from '@core/check/export'
 import { createSampleDrawing } from '@core/sample/sampleDrawing'
-import { extOf, parseCad } from './services/cadParser'
+import { errorText, parseDrawing } from './services/cadParser'
+import { loadDone, saveDone } from './services/doneStore'
 import { buildScene } from './canvas/scene'
 import { CadViewer, type CadViewerHandle } from './components/CadViewer'
 import { LayerPanel } from './components/LayerPanel'
-import { IssueList, filterIssues } from './components/IssueList'
+import { IssueList } from './components/IssueList'
 import { Inspector } from './components/Inspector'
+import { XrefStatus } from './components/XrefStatus'
 
 type Opts = Omit<CheckOptions, 'layers'>
-type Filter = 'all' | 'error' | 'warning'
+
+const NO_IDS: ReadonlySet<number> = new Set()
 
 export default function App(): React.JSX.Element {
   const [version, setVersion] = useState('')
@@ -25,12 +29,22 @@ export default function App(): React.JSX.Element {
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const [dimUnchecked, setDimUnchecked] = useState(true)
   const [opts, setOpts] = useState<Opts>(DEFAULT_CHECK_OPTIONS)
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<SeverityFilter>('all')
+  const [status, setStatus] = useState<StatusFilter>('all')
+  /** 디스크의 도면 경로 (샘플 도면이면 '') */
+  const [filePath, setFilePath] = useState('')
+  const [doneKeys, setDoneKeys] = useState<ReadonlySet<string>>(new Set())
+  /** 선택한 항목이 필터에서 빠졌을 때 ↑/↓ 가 이어질 위치 */
+  const lastIndexRef = useRef(0)
   const [selSegId, setSelSegId] = useState<number | null>(null)
   const [loading, setLoading] = useState('')
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const viewerRef = useRef<CadViewerHandle>(null)
+  const drawingRef = useRef(drawing)
+  drawingRef.current = drawing
+  /** 새 도면을 열 때마다 증가 → 전체 보기. "다시 읽기"는 보던 위치를 유지 */
+  const [openCount, setOpenCount] = useState(0)
 
   useEffect(() => {
     void window.cadcheck.getAppInfo().then((info) => setVersion(info.version))
@@ -43,8 +57,12 @@ export default function App(): React.JSX.Element {
     window.setTimeout(() => setToast(''), 2000)
   }
 
-  const loadDrawing = (d: Drawing, checkAll: boolean): void => {
+  const loadDrawing = (d: Drawing, path: string, checkAll: boolean): void => {
     setDrawing(d)
+    setOpenCount((n) => n + 1)
+    setFilePath(path)
+    setDoneKeys(loadDone(path || d.name))
+    lastIndexRef.current = 0
     // 실제 도면은 모든 레이어 검사 해제 상태로 시작 → 사용자가 A-WALL 등만 고른다
     setChecked(checkAll ? new Set(d.layers.map((l) => l.name)) : new Set())
     setHidden(new Set(d.layers.filter((l) => l.off || l.frozen).map((l) => l.name)))
@@ -52,36 +70,47 @@ export default function App(): React.JSX.Element {
     setError('')
   }
 
-  const loadBytes = useCallback(async (bytes: Uint8Array, name: string) => {
-    const ext = extOf(name)
-    if (!ext) return setError('DWG 또는 DXF 파일만 열 수 있습니다.')
+  /** 파일을 받아 분석. keepView 면 체크·숨김 상태를 유지한다 (다시 읽기) */
+  const loadFile = useCallback(async (getFile: () => Promise<OpenedFile | null>, keepView = false) => {
     setError('')
-    setLoading(`${name} 분석 중…`)
     try {
-      loadDrawing(await parseCad(bytes, ext, name), false)
+      const f = await getFile()
+      if (!f) return
+      const path = f.filePath
+      setLoading(`${f.fileName} 분석 중…`)
+      const d = await parseDrawing(f, setLoading)
+      if (!keepView) return loadDrawing(d, path, false)
+      // 새로 나타난 레이어(방금 찾은 외부 참조 등)만 도면의 끄기 상태를 따른다
+      const known = new Set(drawingRef.current?.layers.map((l) => l.name))
+      const added = d.layers.filter((l) => !known.has(l.name) && (l.off || l.frozen)).map((l) => l.name)
+      setHidden((h) => new Set([...h, ...added]))
+      setDrawing(d)
+      setSelSegId(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setLoading('')
     }
   }, [])
 
-  const openDialog = async (): Promise<void> => {
+  const openDialog = (): Promise<void> => loadFile(() => window.cadcheck.openDrawing())
+  const reload = (): Promise<void> => loadFile(() => window.cadcheck.reopenDrawing(filePath), true)
+
+  const addXrefFolder = async (): Promise<void> => {
     try {
-      const f = await window.cadcheck.openDrawing()
-      if (f) await loadBytes(f.data, f.fileName)
+      if (await window.cadcheck.addXrefFolder()) await reload()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 
   // 드래그&드롭
   useEffect(() => {
     const prevent = (e: DragEvent): void => e.preventDefault()
-    const drop = async (e: DragEvent): Promise<void> => {
+    const drop = (e: DragEvent): void => {
       e.preventDefault()
       const file = e.dataTransfer?.files[0]
-      if (file) await loadBytes(new Uint8Array(await file.arrayBuffer()), file.name)
+      if (file) void loadFile(() => window.cadcheck.openDropped(file))
     }
     window.addEventListener('dragover', prevent)
     window.addEventListener('drop', drop)
@@ -89,7 +118,7 @@ export default function App(): React.JSX.Element {
       window.removeEventListener('dragover', prevent)
       window.removeEventListener('drop', drop)
     }
-  }, [loadBytes])
+  }, [loadFile])
 
   const scene = useMemo(() => (drawing ? buildScene(drawing) : null), [drawing])
   // 모든 레이어를 한 번에 검사 → 레이어 패널에 오류 개수 미리보기
@@ -99,12 +128,45 @@ export default function App(): React.JSX.Element {
   )
   // 오류 목록·도면 강조·CSV 는 체크한 레이어만
   const result = useMemo(() => (fullResult ? selectLayers(fullResult, checked) : null), [fullResult, checked])
-  const listed = useMemo(() => (result ? filterIssues(result.issues, filter) : []), [result, filter])
+  // 수정완료 표시: 저장된 키 → 이번 검사 결과의 선 id
+  const doneIds = useMemo(() => {
+    if (!fullResult || !scene || doneKeys.size === 0) return NO_IDS
+    const ids = new Set<number>()
+    for (const i of fullResult.issues) {
+      const seg = scene.segById.get(i.segmentId)
+      if (seg && doneKeys.has(segmentKey(seg))) ids.add(i.segmentId)
+    }
+    return ids
+  }, [fullResult, scene, doneKeys])
+  const progress = useMemo(
+    () => (fullResult ? layerProgress(fullResult.perLayer, fullResult.issues, doneIds) : undefined),
+    [fullResult, doneIds]
+  )
+  const listed = useMemo(
+    () => (result ? filterIssues(result.issues, filter, status, doneIds) : []),
+    [result, filter, status, doneIds]
+  )
   const selectedSegment: Segment | null = (selSegId != null && scene?.segById.get(selSegId)) || null
   const selectedIssue = useMemo(
     () => (selSegId != null ? result?.issues.find((i) => i.segmentId === selSegId) ?? null : null),
     [result, selSegId]
   )
+
+  const toggleDone = (segmentId: number): void => {
+    const seg = scene?.segById.get(segmentId)
+    if (!seg || !drawing) return
+    const key = segmentKey(seg)
+    const next = new Set(doneKeys)
+    if (!next.delete(key)) next.add(key)
+    setDoneKeys(next)
+    if (!saveDone(filePath || drawing.name, next)) setError('수정완료 표시를 저장하지 못했습니다. (저장 공간 부족)')
+  }
+
+  // 선택한 항목의 목록 위치를 기억 → "미수정" 탭에서 완료 처리해 사라져도 ↓ 로 다음 항목에 이어진다
+  useEffect(() => {
+    const idx = selectedIssue ? listed.findIndex((i) => i.id === selectedIssue.id) : -1
+    if (idx >= 0) lastIndexRef.current = idx
+  }, [listed, selectedIssue])
 
   const selectIssue = (issue: Issue): void => {
     setSelSegId(issue.segmentId)
@@ -120,8 +182,12 @@ export default function App(): React.JSX.Element {
         if (!listed.length) return
         e.preventDefault()
         const idx = selectedIssue ? listed.findIndex((i) => i.id === selectedIssue.id) : -1
-        const next = e.key === 'ArrowDown' ? Math.min(idx + 1, listed.length - 1) : Math.max(idx - 1, 0)
-        selectIssue(listed[next === -1 ? 0 : next]!)
+        const last = lastIndexRef.current
+        const next =
+          e.key === 'ArrowDown'
+            ? idx >= 0 ? idx + 1 : selectedIssue ? last : 0
+            : (idx >= 0 ? idx : last) - 1
+        selectIssue(listed[Math.max(0, Math.min(next, listed.length - 1))]!)
       } else if (e.key === 'f' || e.key === 'F') {
         viewerRef.current?.fitAll()
       } else if (e.key === 'Escape') {
@@ -143,13 +209,12 @@ export default function App(): React.JSX.Element {
     try {
       const saved = await window.cadcheck.saveText({
         defaultFileName: `${base}_정치수검사.csv`,
-        content: issuesToCsv(result.issues, { drawingName: drawing.name, moduleMm: opts.moduleMm }),
+        content: issuesToCsv(result.issues, { drawingName: drawing.name, moduleMm: opts.moduleMm, doneIds }),
         withBom: true
       })
       if (saved) showToast(`저장됨: ${saved}`)
     } catch (e) {
-      // Electron 이 붙이는 "Error invoking remote method ...: Error:" 접두어 제거
-      setError(String(e instanceof Error ? e.message : e).replace(/^.*?Error: /, ''))
+      setError(errorText(e))
     }
   }
 
@@ -163,7 +228,10 @@ export default function App(): React.JSX.Element {
         <span className="text-xs text-cad-muted">v{version}</span>
         <Sep />
         <Btn onClick={() => void openDialog()}>DWG 열기</Btn>
-        <Btn onClick={() => loadDrawing(createSampleDrawing(), true)}>샘플 도면</Btn>
+        <Btn onClick={() => loadDrawing(createSampleDrawing(), '', true)}>샘플 도면</Btn>
+        <Btn onClick={() => void reload()} disabled={!filePath || !!loading} title="AutoCAD 에서 저장한 뒤 최신 내용으로 다시 검사">
+          다시 읽기
+        </Btn>
         <Sep />
         <label className="flex items-center gap-1.5">
           기준 모듈
@@ -214,6 +282,7 @@ export default function App(): React.JSX.Element {
               제외: {skippedTypes.map(([t, n]) => `${t} ${n}`).join(', ')}
             </span>
           )}
+          <XrefStatus xrefs={drawing.xrefs} onAddFolder={() => void addXrefFolder()} />
           {drawing.warnings.map((w) => (
             <span key={w} className="text-cad-warn">⚠ {w}</span>
           ))}
@@ -226,7 +295,7 @@ export default function App(): React.JSX.Element {
             layers={drawing.layers}
             checked={checked}
             hidden={hidden}
-            perLayer={fullResult?.perLayer}
+            perLayer={progress}
             dimUnchecked={dimUnchecked}
             onChecked={setChecked}
             onHidden={setHidden}
@@ -242,16 +311,25 @@ export default function App(): React.JSX.Element {
                 ref={viewerRef}
                 drawing={drawing}
                 scene={scene}
+                fitKey={openCount}
                 hidden={hidden}
                 checked={checked}
                 dimUnchecked={dimUnchecked}
                 issues={result?.issues ?? []}
+                doneIds={doneIds}
                 selectedIssue={selectedIssue}
                 selectedSegment={selectedSegment}
                 onPickSegment={(seg) => setSelSegId(seg?.id ?? null)}
               />
               {selectedSegment && (
-                <Inspector segment={selectedSegment} mmPerUnit={drawing.mmPerUnit} onClose={() => setSelSegId(null)} />
+                <Inspector
+                  segment={selectedSegment}
+                  mmPerUnit={drawing.mmPerUnit}
+                  isIssue={selectedIssue != null}
+                  done={doneIds.has(selectedSegment.id)}
+                  onToggleDone={() => toggleDone(selectedSegment.id)}
+                  onClose={() => setSelSegId(null)}
+                />
               )}
               <div className="pointer-events-none absolute top-2 left-2 rounded bg-black/50 px-2 py-1 text-[11px] text-cad-muted">
                 휠: 확대/축소 · 드래그: 이동 · 더블클릭/F: 전체 보기 · 클릭: 선 정보
@@ -285,8 +363,13 @@ export default function App(): React.JSX.Element {
             selectedId={selectedIssue?.id ?? null}
             onSelect={selectIssue}
             onCopy={(t) => void copy(t)}
+            listed={listed}
+            doneIds={doneIds}
+            onToggleDone={(i) => toggleDone(i.segmentId)}
             filter={filter}
             onFilter={setFilter}
+            status={status}
+            onStatus={setStatus}
           />
         )}
       </div>
@@ -302,9 +385,10 @@ export default function App(): React.JSX.Element {
 
 const Sep = (): React.JSX.Element => <div className="h-5 w-px bg-cad-border" />
 
-function Btn(props: { onClick: () => void; children: React.ReactNode; disabled?: boolean; primary?: boolean }): React.JSX.Element {
+function Btn(props: { onClick: () => void; children: React.ReactNode; disabled?: boolean; primary?: boolean; title?: string }): React.JSX.Element {
   return (
     <button
+      title={props.title}
       disabled={props.disabled}
       onClick={props.onClick}
       className={`rounded px-3 py-1 disabled:opacity-40 ${

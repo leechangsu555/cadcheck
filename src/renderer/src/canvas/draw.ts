@@ -9,6 +9,7 @@ export const COLORS = {
   error: '#ff3b3b',
   warning: '#ff9f1c',
   selected: '#3794ff',
+  done: '#3fb950',
   calloutBg: 'rgba(20, 22, 26, 0.92)'
 }
 
@@ -18,6 +19,8 @@ export interface DrawOptions {
   /** 비검사 레이어를 흐리게 */
   dimUnchecked: boolean
   issues: readonly Issue[]
+  /** 수정완료로 표시한 선 (초록) */
+  doneIds: ReadonlySet<number>
   selectedIssue: Issue | null
   selectedSegment: Segment | null
 }
@@ -103,14 +106,14 @@ export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
 
 function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o: DrawOptions): void {
   const vb = vp.visibleBounds()
-  for (const severity of ['warning', 'error'] as const) {
-    const color = severity === 'error' ? COLORS.error : COLORS.warning
-    ctx.strokeStyle = color
+  // 수정완료(초록) → 주황 → 빨강 순으로 그려 남은 오류가 항상 위에 보이게
+  for (const kind of ['done', 'warning', 'error'] as const) {
+    ctx.strokeStyle = COLORS[kind]
     ctx.lineWidth = 2.5
     ctx.beginPath()
     const rings: [number, number][] = []
     for (const it of o.issues) {
-      if (it.severity !== severity || o.hidden.has(it.layer)) continue
+      if ((o.doneIds.has(it.segmentId) ? 'done' : it.severity) !== kind || o.hidden.has(it.layer)) continue
       const seg = scene.segById.get(it.segmentId)
       if (!seg) continue
       if (it.x < vb.minX || it.x > vb.maxX || it.y < vb.minY || it.y > vb.maxY) {
@@ -137,10 +140,11 @@ function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o
   if (sel) {
     const seg = scene.segById.get(sel.segmentId)
     if (seg) {
-      const color = sel.severity === 'error' ? COLORS.error : COLORS.warning
+      const done = o.doneIds.has(sel.segmentId)
+      const color = done ? COLORS.done : COLORS[sel.severity]
       strokeSegment(ctx, vp, seg, color, 5)
       drawEndpoints(ctx, vp, seg, '#ffffff')
-      drawCallout(ctx, vp, sel, color)
+      drawCallout(ctx, vp, sel, color, done)
     }
   }
 }
@@ -162,8 +166,8 @@ function drawEndpoints(ctx: CanvasRenderingContext2D, vp: Viewport, seg: Segment
 }
 
 /** 선택한 오류 옆에 치수 콜아웃 */
-function drawCallout(ctx: CanvasRenderingContext2D, vp: Viewport, it: Issue, color: string): void {
-  const lines: string[] = []
+function drawCallout(ctx: CanvasRenderingContext2D, vp: Viewport, it: Issue, color: string, done: boolean): void {
+  const lines: string[] = done ? ['✓ 수정완료'] : []
   if (it.length) {
     const d = it.length.deltaMm
     lines.push(`길이 ${fmt(it.length.actualMm)} mm`)

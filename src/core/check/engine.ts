@@ -94,6 +94,7 @@ export function runCheck(drawing: Drawing, opts: CheckOptions): CheckResult {
       layer: s.layer,
       handle: s.handle,
       blockPath: s.blockPath,
+      xref: s.xref,
       severity,
       length,
       skew,

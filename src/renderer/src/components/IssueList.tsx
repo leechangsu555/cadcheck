@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CheckResult, Issue } from '@core/check/types'
+import { filterIssues, type SeverityFilter, type StatusFilter } from '@core/check/done'
 import { fmt, issueKindLabel, zoomCommand } from '@core/check/export'
 
 const MAX_CARDS = 1000
-type Filter = 'all' | 'error' | 'warning'
 
 interface Props {
   result: CheckResult | null
@@ -11,17 +11,25 @@ interface Props {
   selectedId: number | null
   onSelect: (issue: Issue) => void
   onCopy: (text: string) => void
+  /** 현재 필터가 적용된 목록 */
+  listed: readonly Issue[]
+  doneIds: ReadonlySet<number>
+  onToggleDone: (issue: Issue) => void
+  filter: SeverityFilter
+  onFilter: (f: SeverityFilter) => void
+  status: StatusFilter
+  onStatus: (s: StatusFilter) => void
 }
 
-export function filterIssues(issues: readonly Issue[], filter: Filter): Issue[] {
-  return filter === 'all' ? [...issues] : issues.filter((i) => i.severity === filter)
-}
-
-export function IssueList(p: Props & { filter: Filter; onFilter: (f: Filter) => void }): React.JSX.Element {
+export function IssueList(p: Props): React.JSX.Element {
   const listRef = useRef<HTMLUListElement>(null)
-  const issues = p.result ? filterIssues(p.result.issues, p.filter) : []
-  const errors = p.result?.issues.filter((i) => i.severity === 'error').length ?? 0
-  const warnings = (p.result?.issues.length ?? 0) - errors
+  const issues = p.listed
+  const all = p.result?.issues ?? []
+  const doneCount = filterIssues(all, 'all', 'done', p.doneIds).length
+  const percent = all.length ? Math.floor((doneCount / all.length) * 100) : 0
+  // 종류별 개수는 위의 상태 탭(전체/미수정/수정완료)에 맞춘다
+  const errors = filterIssues(all, 'error', p.status, p.doneIds).length
+  const warnings = filterIssues(all, 'warning', p.status, p.doneIds).length
 
   // 선택된 카드가 보이도록 스크롤 (↑/↓ 이동 시)
   useEffect(() => {
@@ -36,7 +44,20 @@ export function IssueList(p: Props & { filter: Filter; onFilter: (f: Filter) => 
           <span className="ml-auto text-xs text-cad-muted">↑ ↓ 키로 이동</span>
         </div>
         <div className="flex gap-1 text-xs">
-          <Tab active={p.filter === 'all'} onClick={() => p.onFilter('all')}>전체 {errors + warnings}</Tab>
+          <Tab active={p.status === 'all'} onClick={() => p.onStatus('all')}>전체 {all.length}</Tab>
+          <Tab active={p.status === 'todo'} onClick={() => p.onStatus('todo')}>미수정 {all.length - doneCount}</Tab>
+          <Tab active={p.status === 'done'} onClick={() => p.onStatus('done')} cls="text-cad-ok">수정완료 {doneCount}</Tab>
+        </div>
+        {doneCount > 0 && (
+          <div className="flex items-center gap-2 text-[11px] text-cad-muted">
+            <div className="h-1.5 flex-1 overflow-hidden rounded bg-cad-border">
+              <div className="h-full bg-cad-ok" style={{ width: `${percent}%` }} />
+            </div>
+            {percent}%
+          </div>
+        )}
+        <div className="flex gap-1 text-xs">
+          <Tab active={p.filter === 'all'} onClick={() => p.onFilter('all')}>모든 종류</Tab>
           <Tab active={p.filter === 'error'} onClick={() => p.onFilter('error')} cls="text-cad-error">비정치수 {errors}</Tab>
           <Tab active={p.filter === 'warning'} onClick={() => p.onFilter('warning')} cls="text-cad-warn">미세 직교 {warnings}</Tab>
         </div>
@@ -50,12 +71,22 @@ export function IssueList(p: Props & { filter: Filter; onFilter: (f: Filter) => 
 
       {!p.hasCheckedLayers ? (
         <p className="p-4 text-cad-muted">왼쪽에서 검사할 레이어를 체크하세요.<br />(예: A-WALL, A-COLM)</p>
+      ) : issues.length === 0 && all.length > 0 ? (
+        <p className="p-4 text-cad-muted">{p.status === 'todo' && doneCount === all.length ? '모두 수정완료로 표시했습니다. 👍' : '해당하는 항목이 없습니다.'}</p>
       ) : issues.length === 0 ? (
         <p className="p-4 text-cad-ok">오류가 없습니다. 👍</p>
       ) : (
         <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
           {issues.slice(0, MAX_CARDS).map((it) => (
-            <IssueCard key={it.id} issue={it} selected={it.id === p.selectedId} onSelect={p.onSelect} onCopy={p.onCopy} />
+            <IssueCard
+              key={it.segmentId}
+              issue={it}
+              done={p.doneIds.has(it.segmentId)}
+              selected={it.id === p.selectedId}
+              onSelect={p.onSelect}
+              onCopy={p.onCopy}
+              onToggleDone={p.onToggleDone}
+            />
           ))}
           {issues.length > MAX_CARDS && (
             <li className="p-3 text-xs text-cad-muted">
@@ -68,9 +99,16 @@ export function IssueList(p: Props & { filter: Filter; onFilter: (f: Filter) => 
   )
 }
 
-function IssueCard(props: { issue: Issue; selected: boolean; onSelect: (i: Issue) => void; onCopy: (t: string) => void }): React.JSX.Element {
+function IssueCard(props: {
+  issue: Issue
+  done: boolean
+  selected: boolean
+  onSelect: (i: Issue) => void
+  onCopy: (t: string) => void
+  onToggleDone: (i: Issue) => void
+}): React.JSX.Element {
   const it = props.issue
-  const color = it.severity === 'error' ? 'border-cad-error' : 'border-cad-warn'
+  const color = props.done ? 'border-l-cad-ok' : it.severity === 'error' ? 'border-l-cad-error' : 'border-l-cad-warn'
   const textColor = it.severity === 'error' ? 'text-cad-error' : 'text-cad-warn'
   const [copied, setCopied] = useState(false)
   return (
@@ -83,10 +121,11 @@ function IssueCard(props: { issue: Issue; selected: boolean; onSelect: (i: Issue
     >
       <div className="flex items-center gap-2">
         <span className="text-xs text-cad-muted">#{it.id}</span>
-        <span className={`text-xs font-semibold ${textColor}`}>{issueKindLabel(it)}</span>
-        <span className="ml-auto max-w-32 truncate text-xs text-cad-muted" title={it.layer}>{it.layer}</span>
+        <span className={`shrink-0 text-xs font-semibold ${props.done ? 'text-cad-muted line-through' : textColor}`}>{issueKindLabel(it)}</span>
+        {props.done && <span className="shrink-0 rounded bg-cad-ok px-1 text-[11px] text-black">✓ 수정완료</span>}
+        <span className="ml-auto min-w-0 truncate text-xs text-cad-muted" title={it.layer}>{it.layer}</span>
       </div>
-      <div className="mt-1 font-mono text-xs leading-5">
+      <div className={`mt-1 font-mono text-xs leading-5 ${props.done ? 'opacity-50' : ''}`}>
         {it.length && (
           <div>
             {fmt(it.length.actualMm)} → {fmt(it.length.nearestMm)}{' '}
@@ -99,8 +138,9 @@ function IssueCard(props: { issue: Issue; selected: boolean; onSelect: (i: Issue
           </div>
         )}
         {it.blockPath && <div className="truncate text-cad-muted" title={it.blockPath}>블록: {it.blockPath}</div>}
+        {it.xref && <div className="truncate text-cad-accent" title={it.xref}>참조: {it.xref}</div>}
       </div>
-      <div className="mt-1 flex items-center">
+      <div className="mt-1 flex items-center gap-1">
         <span className="font-mono text-[11px] text-cad-muted">{fmt(it.x, 1)}, {fmt(it.y, 1)}</span>
         <button
           className="ml-auto rounded border border-cad-border px-2 py-0.5 text-[11px] hover:bg-cad-border"
@@ -113,6 +153,17 @@ function IssueCard(props: { issue: Issue; selected: boolean; onSelect: (i: Issue
           }}
         >
           {copied ? '복사됨 ✓' : 'ZOOM 복사'}
+        </button>
+        <button
+          className={`rounded border px-2 py-0.5 text-[11px] ${
+            props.done ? 'border-cad-border text-cad-muted hover:bg-cad-border' : 'border-cad-ok/60 text-cad-ok hover:bg-cad-ok/20'
+          }`}
+          onClick={(e) => {
+            e.stopPropagation()
+            props.onToggleDone(it)
+          }}
+        >
+          {props.done ? '취소' : '수정완료'}
         </button>
       </div>
     </li>

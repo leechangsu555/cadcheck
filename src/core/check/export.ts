@@ -22,13 +22,17 @@ const csvCell = (v: string | number | undefined): string => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-export function issuesToCsv(issues: Issue[], meta: { drawingName: string; moduleMm: number }): string {
+export function issuesToCsv(
+  issues: Issue[],
+  meta: { drawingName: string; moduleMm: number; doneIds: ReadonlySet<number> }
+): string {
   const header = [
-    '번호', '종류', '레이어', '실제길이(mm)', '정치수(mm)', '오차(mm)',
-    '각도(°)', '직교편차(°)', '직교어긋남(mm)', 'X', 'Y', '핸들', '블록', 'AutoCAD 명령'
+    '번호', '상태', '종류', '레이어', '실제길이(mm)', '정치수(mm)', '오차(mm)',
+    '각도(°)', '직교편차(°)', '직교어긋남(mm)', 'X', 'Y', '핸들', '블록', '외부 참조 파일', 'AutoCAD 명령'
   ]
   const rows = issues.map((it) => [
     it.id,
+    meta.doneIds.has(it.segmentId) ? '수정완료' : '미수정',
     issueKindLabel(it),
     it.layer,
     it.length ? fmt(it.length.actualMm) : '',
@@ -41,6 +45,7 @@ export function issuesToCsv(issues: Issue[], meta: { drawingName: string; module
     fmt(it.y, 3),
     it.handle,
     it.blockPath ?? '',
+    it.xref ?? '',
     zoomCommand(it)
   ])
   const title = `# ${meta.drawingName} / 기준 모듈 ${meta.moduleMm}mm / ${issues.length}건`

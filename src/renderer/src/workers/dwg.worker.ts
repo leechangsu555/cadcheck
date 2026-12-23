@@ -1,22 +1,23 @@
 /**
  * DWG 파싱 전용 Web Worker.
  * libredwg(WASM) 파싱은 수 초가 걸릴 수 있어 UI 스레드와 분리한다.
+ * 외부 참조 파일은 워커가 직접 읽을 수 없으므로 화면(→ 메인 프로세스)에 요청해 받는다.
  */
 import { LibreDwg, createModule } from '@mlightcad/libredwg-web'
 import wasmUrl from '@libredwg-wasm?url'
-import { parseCadBytes, type CadExt } from '@core/dwg/parseCad'
+import { parseCad, type ParseCadInput } from '@core/dwg/parseCad'
+import type { XrefFile } from '@core/dwg/xref'
 import type { Drawing } from '@core/model/types'
 
-export interface ParseRequest {
-  id: number
-  bytes: Uint8Array
-  ext: CadExt
-  name: string
-}
+export type WorkerRequest =
+  | { type: 'parse'; id: number; input: ParseCadInput }
+  | { type: 'xref-reply'; reqId: number; file: XrefFile | null; error?: string }
 
-export type ParseResponse =
-  | { id: number; ok: true; drawing: Drawing }
-  | { id: number; ok: false; error: string }
+export type WorkerResponse =
+  | { type: 'done'; id: number; drawing: Drawing }
+  | { type: 'failed'; id: number; error: string }
+  | { type: 'progress'; id: number; message: string }
+  | { type: 'xref-request'; reqId: number; hostPath: string; savedPath: string }
 
 let libPromise: Promise<LibreDwg> | null = null
 
@@ -27,19 +28,34 @@ function getLib(): Promise<LibreDwg> {
 
 // tsconfig 가 DOM lib 기준이라 워커 전역 객체는 필요한 부분만 타입을 좁혀 쓴다
 const ctx = self as unknown as {
-  onmessage: ((event: MessageEvent<ParseRequest>) => void) | null
-  postMessage(message: ParseResponse): void
+  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null
+  postMessage(message: WorkerResponse): void
 }
 
-ctx.onmessage = async (event: MessageEvent<ParseRequest>) => {
-  const { id, bytes, ext, name } = event.data
+let nextReq = 1
+const waiting = new Map<number, { resolve: (f: XrefFile | null) => void; reject: (e: Error) => void }>()
+
+const fetchXref = (hostPath: string, savedPath: string): Promise<XrefFile | null> =>
+  new Promise((resolve, reject) => {
+    const reqId = nextReq++
+    waiting.set(reqId, { resolve, reject })
+    ctx.postMessage({ type: 'xref-request', reqId, hostPath, savedPath })
+  })
+
+ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+  const msg = event.data
+  if (msg.type === 'xref-reply') {
+    const w = waiting.get(msg.reqId)
+    waiting.delete(msg.reqId)
+    if (msg.error) w?.reject(new Error(msg.error))
+    else w?.resolve(msg.file)
+    return
+  }
+  const { id, input } = msg
   try {
-    const t0 = performance.now()
-    const lib = await getLib()
-    const drawing = parseCadBytes(lib, bytes, ext, name)
-    drawing.stats.parseMs = Math.round(performance.now() - t0)
-    ctx.postMessage({ id, ok: true, drawing } satisfies ParseResponse)
+    const drawing = await parseCad(await getLib(), input, fetchXref, (message) => ctx.postMessage({ type: 'progress', id, message }))
+    ctx.postMessage({ type: 'done', id, drawing })
   } catch (err) {
-    ctx.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies ParseResponse)
+    ctx.postMessage({ type: 'failed', id, error: err instanceof Error ? err.message : String(err) })
   }
 }

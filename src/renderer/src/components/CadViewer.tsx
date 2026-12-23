@@ -17,10 +17,13 @@ interface Props {
   ref?: Ref<CadViewerHandle>
   drawing: Drawing
   scene: Scene
+  /** 바뀌면 전체 보기 */
+  fitKey: number
   hidden: ReadonlySet<string>
   checked: ReadonlySet<string>
   dimUnchecked: boolean
   issues: readonly Issue[]
+  doneIds: ReadonlySet<number>
   selectedIssue: Issue | null
   selectedSegment: Segment | null
   onPickSegment: (segment: Segment | null) => void
@@ -54,6 +57,7 @@ export function CadViewer(props: Props): React.JSX.Element {
         // 아무 레이어도 고르지 않았을 때는 전부 또렷하게
         dimUnchecked: p.dimUnchecked && p.checked.size > 0,
         issues: p.issues,
+        doneIds: p.doneIds,
         selectedIssue: p.selectedIssue,
         selectedSegment: p.selectedSegment
       })
@@ -104,11 +108,11 @@ export function CadViewer(props: Props): React.JSX.Element {
   // 새 도면 → 전체 보기
   useEffect(() => {
     if (vpRef.current.width > 1) fitAll()
-  }, [props.drawing])
+  }, [props.fitKey])
 
   // 표시 상태가 바뀌면 다시 그림
   useEffect(requestDraw, [
-    props.scene, props.hidden, props.checked, props.dimUnchecked, props.issues, props.selectedIssue, props.selectedSegment
+    props.scene, props.hidden, props.checked, props.dimUnchecked, props.issues, props.doneIds, props.selectedIssue, props.selectedSegment
   ])
 
   // 마우스: 휠 줌, 드래그 팬, 클릭 선택, 더블클릭 전체 보기

@@ -5,6 +5,10 @@
 
 export const IPC = {
   openDrawing: 'file:open-drawing',
+  openDropped: 'file:open-dropped',
+  reopenDrawing: 'file:reopen',
+  readXref: 'file:read-xref',
+  addXrefFolder: 'file:add-xref-folder',
   saveText: 'file:save-text',
   copyText: 'clipboard:write-text',
   getAppInfo: 'app:get-info',
@@ -60,6 +64,14 @@ export type UpdateStatus =
 /** window.cadcheck 로 노출되는 API */
 export interface CadCheckApi {
   openDrawing(): Promise<OpenedFile | null>
+  /** 창에 끌어다 놓은 파일 열기 (경로를 알아야 외부 참조를 찾을 수 있음) */
+  openDropped(file: File): Promise<OpenedFile>
+  /** 이미 연 도면을 디스크에서 다시 읽기 */
+  reopenDrawing(filePath: string): Promise<OpenedFile>
+  /** 도면(hostPath)에 저장된 외부 참조 경로로 파일을 찾아 읽기. 못 찾으면 null */
+  readXref(hostPath: string, savedPath: string): Promise<OpenedFile | null>
+  /** 외부 참조를 찾을 폴더를 사용자에게 고르게 함. 취소하면 null */
+  addXrefFolder(): Promise<string | null>
   /** 저장된 경로, 취소 시 null */
   saveText(options: SaveTextOptions): Promise<string | null>
   copyText(text: string): Promise<void>

@@ -20,6 +20,16 @@ import {
 } from '@shared/ipc'
 import { isTrustedUrl } from './appUrl'
 import { checkExportPath } from './exportGuard'
+import { indexFolder, resolveXref } from './xrefResolver'
+
+/** 이번 실행에서 연 도면(외부 참조 포함). 다시 읽기·참조 찾기는 이 목록의 도면에만 허용한다 */
+const openedPaths = new Set<string>()
+/** 사용자가 지정한 외부 참조 폴더의 파일 목록 (나중에 지정한 폴더가 우선) */
+const xrefFolders: Map<string, string[]>[] = []
+
+function assertOpened(filePath: string): void {
+  if (!openedPaths.has(String(filePath).toLowerCase())) throw new Error('먼저 연 도면만 다시 읽을 수 있습니다.')
+}
 
 /** 우리 렌더러가 보낸 요청인지 확인 (임의 페이지에서의 IPC 호출 차단) */
 function assertTrusted(event: IpcMainInvokeEvent): void {
@@ -38,6 +48,7 @@ async function readDrawingFile(filePath: string): Promise<OpenedFile> {
 
   // 읽기 전용('r')으로 열어 메모리에 복사만 한다. 원본 파일은 이후 다시 건드리지 않는다.
   const buf = await readFile(filePath, { flag: 'r' })
+  openedPaths.add(filePath.toLowerCase())
   return {
     fileName: basename(filePath),
     filePath,
@@ -64,6 +75,36 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     const filePath = result.filePaths[0]
     if (result.canceled || !filePath) return null
     return readDrawingFile(filePath)
+  })
+
+  ipcMain.handle(IPC.openDropped, (event, filePath: string): Promise<OpenedFile> => {
+    assertTrusted(event)
+    if (!filePath) throw new Error('파일 위치를 알 수 없습니다. [DWG 열기]로 열어 주세요.')
+    return readDrawingFile(String(filePath))
+  })
+
+  ipcMain.handle(IPC.reopenDrawing, (event, filePath: string): Promise<OpenedFile> => {
+    assertTrusted(event)
+    assertOpened(filePath)
+    return readDrawingFile(filePath)
+  })
+
+  ipcMain.handle(IPC.readXref, async (event, hostPath: string, savedPath: string): Promise<OpenedFile | null> => {
+    assertTrusted(event)
+    assertOpened(hostPath)
+    const found = await resolveXref(hostPath, String(savedPath), xrefFolders)
+    return found ? readDrawingFile(found) : null
+  })
+
+  ipcMain.handle(IPC.addXrefFolder, async (event): Promise<string | null> => {
+    assertTrusted(event)
+    const options: OpenDialogOptions = { title: '외부 참조 도면이 있는 폴더 선택', properties: ['openDirectory'] }
+    const win = getWindow()
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const dir = result.filePaths[0]
+    if (result.canceled || !dir) return null
+    xrefFolders.unshift(await indexFolder(dir))
+    return dir
   })
 
   ipcMain.handle(IPC.saveText, async (event, opts: SaveTextOptions): Promise<string | null> => {

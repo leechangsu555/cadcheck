@@ -6,6 +6,7 @@ export interface ShapeMeta {
   source: SourceKind
   handle: string
   blockPath?: string
+  xref?: string
 }
 
 export interface PolyVertex {
@@ -104,7 +105,8 @@ export class DrawingBuilder {
       arcs: this.arcs,
       bounds: hasGeometry ? { ...this.b } : { minX: 0, minY: 0, maxX: 1000, maxY: 1000 },
       stats: { parseMs, skipped: this.skipped, insertCount: this.insertCount },
-      warnings: this.warnings
+      warnings: this.warnings,
+      xrefs: []
     }
   }
 }

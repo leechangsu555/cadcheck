@@ -52,6 +52,8 @@ export interface Issue {
   layer: string
   handle: string
   blockPath?: string
+  /** 외부 참조 안의 선이면 그 파일 이름 */
+  xref?: string
   /** error = 비정치수(빨강), warning = 미세 직교 오차만(주황) */
   severity: Severity
   length?: LengthIssue

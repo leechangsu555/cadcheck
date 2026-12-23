@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
-import type { LayerCheckSummary } from '@core/check/types'
+import type { LayerProgress } from '@core/check/done'
 import type { LayerInfo } from '@core/model/types'
 
 interface Props {
   layers: LayerInfo[]
   checked: ReadonlySet<string>
   hidden: ReadonlySet<string>
-  perLayer: Record<string, LayerCheckSummary> | undefined
+  /** 레이어별 남은 오류 수 (수정완료 제외) */
+  perLayer: Record<string, LayerProgress> | undefined
   dimUnchecked: boolean
   onChecked: (next: Set<string>) => void
   onHidden: (next: Set<string>) => void
@@ -112,8 +113,8 @@ export function LayerPanel(p: Props): React.JSX.Element {
       </div>
 
       <div className="flex items-center px-3 pt-2 pb-1 text-[11px] text-cad-muted">
-        <span className="w-5" title="검사">검사</span>
-        <span className="ml-3 w-5" title="화면 표시">표시</span>
+        <span className="w-5 whitespace-nowrap" title="검사">검사</span>
+        <span className="ml-3 w-5 whitespace-nowrap" title="화면 표시">표시</span>
         <span className="ml-auto flex gap-1">
           정렬
           {(['name', 'errors'] as const).map((m) => (
@@ -169,21 +170,26 @@ export function LayerPanel(p: Props): React.JSX.Element {
  * 체크한 레이어: 꽉 찬 배지 (빨강 = 비정치수, 주황 = 미세 직교, 초록 = OK)
  * 체크 안 한 레이어: 테두리만 있는 "미리보기" 배지 — 체크하면 오류 목록에 나타남
  */
-function Badge({ checked, summary, empty }: { checked: boolean; summary?: LayerCheckSummary; empty: boolean }): React.JSX.Element {
+function Badge({ checked, summary, empty }: { checked: boolean; summary?: LayerProgress; empty: boolean }): React.JSX.Element {
   const base = 'min-w-7 rounded px-1 text-center text-xs leading-5 tabular-nums'
   if (empty) return <span className={`${base} text-cad-muted`} title="검사할 선이 없는 레이어">—</span>
   const errors = summary?.errors ?? 0
   const warnings = summary?.warnings ?? 0
+  const done = summary?.done ?? 0
+  const doneText = done > 0 ? ` · 수정완료 ${done}` : ''
   const hint = checked ? '' : ' (미리보기 — 체크하면 오류 목록에 표시)'
   if (errors === 0 && warnings === 0) {
-    return checked ? (
-      <span className={`${base} bg-cad-ok text-black`}>OK</span>
-    ) : (
-      <span className={`${base} border border-cad-ok/50 text-cad-ok/70`} title={`오류 없음${hint}`}>OK</span>
+    return (
+      <span
+        className={`${base} ${checked ? 'bg-cad-ok text-black' : 'border border-cad-ok/50 text-cad-ok/70'}`}
+        title={`${done > 0 ? '남은 오류 없음' : '오류 없음'}${doneText}${hint}`}
+      >
+        {done > 0 ? '완료' : 'OK'}
+      </span>
     )
   }
   return (
-    <span className="flex gap-1" title={`비정치수 ${errors} · 미세 직교 ${warnings}${hint}`}>
+    <span className="flex gap-1" title={`비정치수 ${errors} · 미세 직교 ${warnings}${doneText}${hint}`}>
       {errors > 0 && (
         <span className={`${base} ${checked ? 'bg-cad-error text-white' : 'border border-cad-error/60 text-cad-error/80'}`}>
           {errors.toLocaleString()}
