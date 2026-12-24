@@ -8,7 +8,8 @@ import type { CheckOptions, Issue, LayerCheckSummary } from './types'
  * 좌표까지 포함하므로, 도면에서 선을 고쳤는데 여전히 틀렸다면 다른 키가 되어 다시 "미수정"으로 나타난다.
  */
 export function segmentKey(s: Segment): string {
-  const c = [s.x1, s.y1, s.x2, s.y2].map((v) => v.toFixed(4)).join(',')
+  const f = s.full ?? s
+  const c = [f.x1, f.y1, f.x2, f.y2].map((v) => v.toFixed(4)).join(',')
   return [s.xref ?? '', s.handle, s.blockPath ?? '', s.segIndex ?? '', c].join('/')
 }
 
@@ -61,7 +62,7 @@ export function layerProgress(
     const s = seg?.checkable ? out[seg.layer] : undefined
     if (!seg || !s) continue
     // 기준 모듈을 바꿔 지금은 오류가 아닌 선은 세지 않는다
-    const j = judgeSegment(seg, drawing.mmPerUnit, opts)
+    const j = judgeSegment(seg.full ?? seg, drawing.mmPerUnit, opts)
     if (j.kind !== 'issue') continue
     s.done++
     if (j.severity === 'error') s.errors--

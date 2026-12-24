@@ -96,6 +96,9 @@ export function runCheck(drawing: Drawing, opts: CheckOptions, countOnly = false
   const warnings: Issue[] = []
   let truncated = false
   const p = { x1: 0, y1: 0, x2: 0, y2: 0 }
+  const q = { ...p }
+  const { id: clipId, full } = g.clipped
+  let k = 0
 
   for (let i = 0; i < g.count; i++) {
     const summary = summaries[g.layer[i]!]
@@ -105,7 +108,16 @@ export function runCheck(drawing: Drawing, opts: CheckOptions, countOnly = false
     p.y1 = g.xy[o + 1]!
     p.x2 = g.xy[o + 2]!
     p.y2 = g.xy[o + 3]!
-    const j = judgeSegment(p, drawing.mmPerUnit, opts)
+    // XCLIP 으로 잘린 선은 보이는 길이가 아니라 원래 선으로 판정한다
+    while (k < clipId.length && clipId[k]! < i) k++
+    const isClipped = clipId[k] === i
+    if (isClipped) {
+      q.x1 = full[k * 4]!
+      q.y1 = full[k * 4 + 1]!
+      q.x2 = full[k * 4 + 2]!
+      q.y2 = full[k * 4 + 3]!
+    }
+    const j = judgeSegment(isClipped ? q : p, drawing.mmPerUnit, opts)
     if (j.kind === 'skip') continue
     if (j.kind === 'diagonal') {
       summary.skippedDiagonal++

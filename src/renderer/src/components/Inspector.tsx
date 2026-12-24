@@ -14,18 +14,20 @@ interface Props {
 
 /** 캔버스 좌측 하단: 클릭한 선의 정밀 정보 */
 export function Inspector({ segment, mmPerUnit, isIssue, done, onToggleDone, onClose }: Props): React.JSX.Element {
-  const a = analyzeSegment(segment, mmPerUnit)
+  const line = segment.full ?? segment
+  const a = analyzeSegment(line, mmPerUnit)
   const rows: [string, string][] = [
     ['길이', `${a.lengthMm.toFixed(4)} mm`],
     ['각도', `${a.angleDeg.toFixed(4)}°`],
     ['레이어', segment.layer],
     ['종류', segment.source + (segment.segIndex != null ? ` (구간 ${segment.segIndex + 1})` : '')],
-    ['시작점', `${fmt(segment.x1, 4)}, ${fmt(segment.y1, 4)}`],
-    ['끝점', `${fmt(segment.x2, 4)}, ${fmt(segment.y2, 4)}`],
+    ['시작점', `${fmt(line.x1, 4)}, ${fmt(line.y1, 4)}`],
+    ['끝점', `${fmt(line.x2, 4)}, ${fmt(line.y2, 4)}`],
     ['핸들', segment.handle]
   ]
   if (segment.blockPath) rows.push(['블록', segment.blockPath])
   if (segment.xref) rows.push(['참조파일', segment.xref])
+  if (segment.full) rows.push(['XCLIP', '일부만 보임 — 길이는 원래 선 기준'])
   if (!segment.checkable) rows.push(['비고', '곡선 근사선 — 검사 제외'])
 
   return (

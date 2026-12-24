@@ -1,4 +1,4 @@
-import { segmentAt } from '@core/model/geometry'
+import { clippedIndex, segmentAt } from '@core/model/geometry'
 import type { Drawing, Segment } from '@core/model/types'
 
 /**
@@ -73,5 +73,8 @@ export function hitTestSegment(
       best = i
     }
   }
-  return segmentAt(drawing, best)
+  // XCLIP 으로 여러 조각이 난 선은 어느 조각을 눌러도 검사를 대표하는 조각을 고른다
+  const { clipped } = drawing.segments
+  const k = clippedIndex(clipped, best)
+  return segmentAt(drawing, k < 0 ? best : clipped.primary[k]!)
 }

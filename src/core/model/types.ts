@@ -33,10 +33,13 @@ export interface Segment {
    * 비균등 스케일 블록 안의 호를 근사한 선분, 3D 폴리선 등은 false.
    */
   checkable: boolean
+  /** 화면에 보이는 부분 */
   x1: number
   y1: number
   x2: number
   y2: number
+  /** XCLIP 으로 일부만 보이는 선이면 원래 선 (길이·각도 검사는 이것으로 한다) */
+  full?: { x1: number; y1: number; x2: number; y2: number }
 }
 
 export interface LayerInfo {

@@ -1,4 +1,5 @@
 import { CHECKABLE, SOURCES } from './geometry'
+import { clipArc, clipLine, intersectSpans, type ClipRegion, type Span } from './clip'
 import type { Bounds, Drawing, LayerInfo, SourceKind } from './types'
 import { mmPerUnitOf } from './types'
 
@@ -8,6 +9,8 @@ export interface ShapeMeta {
   handle: string
   blockPath?: string
   xref?: string
+  /** 겹쳐 적용되는 XCLIP 경계들. 모두의 안쪽만 담는다 */
+  clips?: readonly ClipRegion[]
 }
 
 export interface PolyVertex {
@@ -57,6 +60,11 @@ export class DrawingBuilder {
     xref: new Grow(new Uint32Array(0)),
     segIndex: new Grow(new Int32Array(0)),
     flags: new Grow(new Uint8Array(0))
+  }
+  private readonly clipped = {
+    id: new Grow(new Uint32Array(0)),
+    full: new Grow(new Float64Array(0)),
+    primary: new Grow(new Uint32Array(0))
   }
   private readonly arc = { geom: new Grow(new Float64Array(0)), layer: new Grow(new Uint32Array(0)) }
   private segCount = 0
@@ -111,7 +119,34 @@ export class DrawingBuilder {
   }
 
   addLine(meta: ShapeMeta, x1: number, y1: number, x2: number, y2: number, checkable = true, segIndex?: number): void {
-    if (![x1, y1, x2, y2].every(Number.isFinite) || !this.hasRoom()) return
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return
+    if (meta.clips) {
+      let spans: Span[] = [[0, 1]]
+      for (const r of meta.clips) {
+        spans = intersectSpans(spans, clipLine(r, x1, y1, x2, y2))
+        if (spans.length === 0) return
+      }
+      if (spans.length > 1 || spans[0]![0] > 0 || spans[0]![1] < 1) {
+        // 보이는 조각마다 그리되, 검사는 가장 긴 조각 하나가 대표한다 (같은 오류가 여러 번 잡히지 않게)
+        const longest = spans.reduce((m, p, i) => (p[1] - p[0] > spans[m]![1] - spans[m]![0] ? i : m), 0)
+        const primary = this.segCount + longest
+        const at = (t: number): [number, number] =>
+          t === 0 ? [x1, y1] : t === 1 ? [x2, y2] : [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]
+        spans.forEach(([t0, t1], i) => {
+          const id = this.segCount
+          if (!this.pushLine(meta, ...at(t0), ...at(t1), checkable && i === longest, segIndex)) return
+          this.clipped.id.push(id)
+          this.clipped.primary.push(primary)
+          for (const v of [x1, y1, x2, y2]) this.clipped.full.push(v)
+        })
+        return
+      }
+    }
+    this.pushLine(meta, x1, y1, x2, y2, checkable, segIndex)
+  }
+
+  private pushLine(meta: ShapeMeta, x1: number, y1: number, x2: number, y2: number, checkable: boolean, segIndex?: number): boolean {
+    if (!this.hasRoom()) return false
     const s = this.seg
     s.xy.push(x1)
     s.xy.push(y1)
@@ -127,10 +162,29 @@ export class DrawingBuilder {
     this.layer(meta.layer).segmentCount++
     this.grow(x1, y1)
     this.grow(x2, y2)
+    return true
   }
 
   addArc(meta: ShapeMeta, cx: number, cy: number, r: number, start: number, end: number): void {
-    if (![cx, cy, r, start, end].every(Number.isFinite) || r <= 0 || !this.hasRoom()) return
+    if (![cx, cy, r, start, end].every(Number.isFinite) || r <= 0) return
+    if (meta.clips) {
+      let sweep = (end - start) % TWO_PI
+      if (sweep <= 1e-12) sweep += TWO_PI
+      let spans: Span[] = [[0, sweep]]
+      for (const c of meta.clips) {
+        spans = intersectSpans(spans, clipArc(c, cx, cy, r, start, sweep))
+        if (spans.length === 0) return
+      }
+      if (spans.length > 1 || spans[0]![0] > 0 || spans[0]![1] < sweep) {
+        for (const [a, b] of spans) this.pushArc(meta, cx, cy, r, start + a, start + b, true)
+        return
+      }
+    }
+    this.pushArc(meta, cx, cy, r, start, end, false)
+  }
+
+  private pushArc(meta: ShapeMeta, cx: number, cy: number, r: number, start: number, end: number, isPiece: boolean): void {
+    if (!this.hasRoom()) return
     const g = this.arc.geom
     g.push(cx)
     g.push(cy)
@@ -140,6 +194,14 @@ export class DrawingBuilder {
     this.arc.layer.push(this.intern(meta.layer))
     this.arcCount++
     this.layer(meta.layer).arcCount++
+    if (isPiece) {
+      // 크게 휜 호의 일부만 보일 수 있으므로 조각은 보이는 범위만 센다
+      const at = (t: number): void => this.grow(cx + r * Math.cos(t), cy + r * Math.sin(t))
+      at(start)
+      at(end)
+      for (let q = Math.ceil(start / (Math.PI / 2)); q * (Math.PI / 2) < end; q++) at(q * (Math.PI / 2))
+      return
+    }
     // 경계는 원 전체로 근사 (전체보기용이라 충분)
     this.grow(cx - r, cy - r)
     this.grow(cx + r, cy + r)
@@ -187,7 +249,8 @@ export class DrawingBuilder {
         block: s.block.done(),
         xref: s.xref.done(),
         segIndex: s.segIndex.done(),
-        flags: s.flags.done()
+        flags: s.flags.done(),
+        clipped: { id: this.clipped.id.done(), full: this.clipped.full.done(), primary: this.clipped.primary.done() }
       },
       arcs: { count: this.arcCount, geom: this.arc.geom.done(), layer: this.arc.layer.done() },
       strings: this.strings,

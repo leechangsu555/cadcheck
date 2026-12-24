@@ -10,8 +10,10 @@ import type {
   DwgPolyline3dEntity
 } from '@mlightcad/libredwg-web'
 import { DrawingBuilder, type ShapeMeta } from '../model/builder'
+import type { ClipRegion } from '../model/clip'
 import type { Drawing } from '../model/types'
 import { aciToHex, trueColorToHex } from './aci'
+import { placeClip, readXclips, type XclipMap } from './xclip'
 import type { CadDoc } from './xref'
 import {
   IDENTITY,
@@ -43,6 +45,8 @@ const PLINE_MESH = 16 | 64
 interface DocScope {
   doc: CadDoc
   blocks: Map<string, DwgBlockRecordTableEntry>
+  /** INSERT 핸들 → XCLIP 경계 */
+  xclips: XclipMap
   /** 외부 참조 레이어 접두어 — AutoCAD 와 같은 "참조이름|" (본 도면은 '') */
   prefix: string
 }
@@ -52,6 +56,8 @@ interface Ctx {
   /** 외부 참조 안의 객체라면 그 파일 이름 */
   xref?: string
   matrix: Mat2D
+  /** 겹쳐 적용되는 XCLIP 경계들 (월드 좌표) */
+  clips?: readonly ClipRegion[]
   /** 블록 안 "0" 레이어 객체가 물려받을 INSERT 의 레이어 */
   parentLayer?: string
   /** 모델 공간 최상위 객체의 핸들 (AutoCAD 에서 선택 가능한 객체) */
@@ -92,7 +98,7 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
     }
     const blocks = new Map<string, DwgBlockRecordTableEntry>()
     for (const br of doc.db.tables.BLOCK_RECORD?.entries ?? []) blocks.set(br.name, br)
-    return { doc, blocks, prefix }
+    return { doc, blocks, xclips: readXclips(doc.db), prefix }
   }
   const scopes = new Map<string, DocScope>()
   const scopeOf = (doc: CadDoc, prefix: string): DocScope => {
@@ -103,6 +109,7 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
   }
 
   let unnamedInserts = 0
+  let brokenClips = 0
 
   const visit = (e: DwgEntity, ctx: Ctx): void => {
     if (e.isInPaperSpace || builder.full) return
@@ -113,7 +120,8 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
       source: 'LINE',
       handle: ctx.rootHandle ?? e.handle,
       blockPath: ctx.blockPath,
-      xref: ctx.xref
+      xref: ctx.xref,
+      clips: ctx.clips
     }
 
     switch (e.type) {
@@ -207,6 +215,10 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
         const childPath = ctx.blockPath ? `${ctx.blockPath}>${ins.name}` : ins.name
         const scope = child ? scopeOf(child, `${ins.name}|`) : ctx.scope
 
+        const boundary = ctx.scope.xclips.get(ins.handle)
+        let clips = ctx.clips
+        if (boundary === null) brokenClips++
+
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols && !builder.full; c++) {
             // T(삽입점) · R(회전) · T(배열 오프셋) · S(축척) · T(-기준점)
@@ -215,9 +227,17 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
             local = multiply(local, translate(c * (ins.columnSpacing || 0), r * (ins.rowSpacing || 0)))
             local = multiply(local, scale(ins.xScale || 1, ins.yScale || 1))
             local = multiply(local, translate(-base.x, -base.y))
+            const matrix = multiply(ocs, local)
+            // 배열 삽입이면 첫 칸 기준의 경계 하나로 배열 전체를 자른다
+            if (boundary && r === 0 && c === 0) {
+              const region = placeClip(boundary, matrix)
+              if (region) clips = [...(ctx.clips ?? []), region]
+              else brokenClips++
+            }
             const childCtx: Ctx = {
               scope,
-              matrix: multiply(ocs, local),
+              matrix,
+              clips,
               parentLayer: layer,
               // 외부 참조 안에서는 "그 파일을 열었을 때" 찾을 수 있는 핸들·블록 경로를 쓴다
               xref: child ? child.fileName : ctx.xref,
@@ -249,9 +269,8 @@ export function convertDatabase(root: CadDoc, name: string, source: Drawing['sou
     builder.warnings.push(`이름을 읽지 못한 블록 참조 ${unnamedInserts}개를 건너뛰었습니다.`)
   }
 
-  const clips = db.objects?.SPATIAL_FILTER?.length ?? 0
-  if (clips > 0) {
-    builder.warnings.push(`XCLIP 으로 잘라낸 참조/블록 ${clips}개는 잘리지 않은 전체 모습으로 표시·검사합니다.`)
+  if (brokenClips > 0) {
+    builder.warnings.push(`XCLIP 경계를 해석하지 못한 참조/블록 ${brokenClips}개는 자르지 않고 전체를 표시·검사합니다.`)
   }
 
   return builder.build(name, source, Number(db.header?.INSUNITS ?? 0), parseMs)
