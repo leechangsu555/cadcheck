@@ -85,6 +85,8 @@ function createWindow(): void {
     minHeight: 700,
     show: false,
     backgroundColor: '#1e1e1e',
+    // 설치된 앱은 exe 에 들어 있는 아이콘을 쓴다. 개발 실행 때만 파일에서 읽는다
+    ...(app.isPackaged ? {} : { icon: join(__dirname, '../../build/icon.ico') }),
     title: `CADCheck v${app.getVersion()}`,
     autoHideMenuBar: true,
     webPreferences: {
