@@ -17,7 +17,7 @@ import { CadViewer, type CadViewerHandle } from './components/CadViewer'
 import { LayerPanel } from './components/LayerPanel'
 import { IssueList, Tab } from './components/IssueList'
 import { GapList } from './components/GapList'
-import { Inspector } from './components/Inspector'
+import { GapInspector, Inspector } from './components/Inspector'
 import { XrefStatus } from './components/XrefStatus'
 import { StartScreen } from './components/StartScreen'
 import { FolderIcon, Logo } from './components/icons'
@@ -344,7 +344,7 @@ export default function App(): React.JSX.Element {
             직교선만 길이 검사
           </label>
           <NumField label="미세 직교 ≤" unit="°" value={opts.skewMaxDeg} step={0.1} onChange={(v) => setOpts({ ...opts, skewMaxDeg: v })} />
-          <NumField label="노이즈 ≤" unit="mm" value={opts.noiseMm} step={0.00001} onChange={(v) => setOpts({ ...opts, noiseMm: v })} />
+          <NumField label="허용 오차 ≤" title="이 이하의 차이는 오류로 보지 않습니다. CAD 저장 과정에서 생기는 아주 작은 오차를 거릅니다" unit="mm" value={opts.noiseMm} step={0.001} onChange={(v) => setOpts({ ...opts, noiseMm: v })} />
           <NumField label="최소 길이" unit="mm" value={opts.minLengthMm} step={0.5} onChange={(v) => setOpts({ ...opts, minLengthMm: v })} />
           {mode === 'gap' && <NumField label="최대 간격" unit="mm" value={maxGapMm} step={1000} onChange={setMaxGapMm} />}
         </div>
@@ -410,6 +410,10 @@ export default function App(): React.JSX.Element {
                   setSelSegId(seg?.id ?? null)
                   setSelGapKey(null)
                 }}
+                onPickGap={(g) => {
+                  setSelSegId(null)
+                  setSelGapKey(g.key)
+                }}
               />
               {selectedSegment && (
                 <Inspector
@@ -421,8 +425,16 @@ export default function App(): React.JSX.Element {
                   onClose={() => setSelSegId(null)}
                 />
               )}
+              {selectedGap && (
+                <GapInspector
+                  gap={selectedGap}
+                  done={doneKeys.has(selectedGap.key)}
+                  onToggleDone={() => toggleKey(selectedGap.key)}
+                  onClose={() => setSelGapKey(null)}
+                />
+              )}
               <div className={`pointer-events-none absolute top-2 left-2 rounded-md px-2 py-1 text-[11px] ${OVERLAY[theme]}`}>
-                휠: 확대/축소 · 드래그: 이동 · 더블클릭/F: 전체 보기 · 클릭: 선 정보
+                휠: 확대/축소 · 드래그: 이동 · 더블클릭/F: 전체 보기 · 클릭: {mode === 'gap' ? '간격·선 정보' : '선 정보'}
               </div>
             </>
           ) : (
@@ -513,9 +525,9 @@ function Btn(props: { onClick: () => void; children: React.ReactNode; disabled?:
   )
 }
 
-function NumField(props: { label: string; unit: string; value: number; step: number; onChange: (v: number) => void }): React.JSX.Element {
+function NumField(props: { label: string; title?: string; unit: string; value: number; step: number; onChange: (v: number) => void }): React.JSX.Element {
   return (
-    <label className="flex items-center gap-1">
+    <label className="flex items-center gap-1" title={props.title}>
       {props.label}
       <input
         type="number"

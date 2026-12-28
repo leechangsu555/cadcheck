@@ -4,8 +4,8 @@ import type { Issue } from '@core/check/types'
 import type { Drawing, Segment } from '@core/model/types'
 import { fmt } from '@core/check/export'
 import { segmentAt } from '@core/model/geometry'
-import { drawScene } from '../canvas/draw'
-import { hitTestSegment, type Scene } from '../canvas/scene'
+import { drawScene, GAP_RING_BELOW_PX, GAP_RING_RADIUS_PX } from '../canvas/draw'
+import { distanceToLine, hitTestGap, hitTestSegment, type Scene } from '../canvas/scene'
 import { OVERLAY, type CanvasTheme } from '../canvas/theme'
 import { Viewport } from '../canvas/viewport'
 
@@ -35,10 +35,13 @@ interface Props {
   selectedGap: GapIssue | null
   selectedSegment: Segment | null
   onPickSegment: (segment: Segment | null) => void
+  onPickGap: (gap: GapIssue) => void
 }
 
 const CLICK_TOLERANCE_PX = 6
 const DRAG_THRESHOLD_PX = 4
+/** 간격 표시와 선이 이만큼 비슷하게 가까우면 위에 그려진 간격을 고른다 */
+const GAP_PRIORITY_PX = 2
 
 export function CadViewer(props: Props): React.JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -184,7 +187,11 @@ export function CadViewer(props: Props): React.JSX.Element {
       const [wx, wy] = vp.toWorld(x, y)
       const p = propsRef.current
       const hit = hitTestSegment(p.drawing, (layer) => !p.hidden.has(layer), wx, wy, CLICK_TOLERANCE_PX / vp.scale)
-      p.onPickSegment(hit)
+      const gap = hitTestGap(
+        p.gaps, wx, wy, CLICK_TOLERANCE_PX / vp.scale, GAP_RING_BELOW_PX / vp.scale, (GAP_RING_RADIUS_PX + 2) / vp.scale
+      )
+      if (gap && (gap.ring || !hit || gap.distance <= distanceToLine(hit, wx, wy) + GAP_PRIORITY_PX / vp.scale)) p.onPickGap(gap.gap)
+      else p.onPickSegment(hit)
     }
     const onDbl = (): void => fitAll()
 

@@ -5,6 +5,8 @@ export interface CanvasColors {
   background: string
   error: string
   warning: string
+  /** 선 사이 간격 오류 — 도면 레이어에 드문 자홍색이라 선 오류(빨강)·벽체 선과 구분된다 */
+  gap: string
   selected: string
   done: string
   /** 끝점 표시 */
@@ -16,11 +18,11 @@ export interface CanvasColors {
 
 export const CANVAS_COLORS: Record<CanvasTheme, CanvasColors> = {
   light: {
-    background: '#ffffff', error: '#e5231b', warning: '#e07b00', selected: '#1a6fe8', done: '#1a9a45', point: '#17191c',
+    background: '#ffffff', error: '#e5231b', warning: '#e07b00', gap: '#d400c4', selected: '#1a6fe8', done: '#1a9a45', point: '#17191c',
     calloutBg: 'rgba(255, 255, 255, 0.96)', calloutText: '#17191c', calloutMuted: '#667085'
   },
   dark: {
-    background: '#1b1f24', error: '#ff3b3b', warning: '#ff9f1c', selected: '#3794ff', done: '#3fb950', point: '#ffffff',
+    background: '#1b1f24', error: '#ff3b3b', warning: '#ff9f1c', gap: '#ff4dff', selected: '#3794ff', done: '#3fb950', point: '#ffffff',
     calloutBg: 'rgba(20, 22, 26, 0.92)', calloutText: '#ffffff', calloutMuted: '#9aa0a6'
   }
 }

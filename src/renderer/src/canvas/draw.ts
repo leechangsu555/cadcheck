@@ -1,11 +1,15 @@
 import type { GapIssue } from '@core/check/gap'
 import type { Issue } from '@core/check/types'
-import { fmt, gapText } from '@core/check/export'
+import { fmt, lengthText } from '@core/check/export'
 import type { SegmentData } from '@core/model/geometry'
 import type { Segment } from '@core/model/types'
 import type { Scene } from './scene'
 import { CANVAS_COLORS, layerColor, type CanvasColors, type CanvasTheme } from './theme'
 import type { Viewport } from './viewport'
+
+/** 화면에서 이보다 짧은 간격은 치수선 대신 링으로 표시한다 */
+export const GAP_RING_BELOW_PX = 14
+export const GAP_RING_RADIUS_PX = 7
 
 export interface DrawOptions {
   theme: CanvasTheme
@@ -188,7 +192,7 @@ function drawGaps(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): 
   const COLORS = CANVAS_COLORS[o.theme]
   const vb = vp.visibleBounds()
   for (const done of [true, false]) {
-    ctx.strokeStyle = done ? COLORS.done : COLORS.error
+    ctx.strokeStyle = done ? COLORS.done : COLORS.gap
     ctx.lineWidth = 1.5
     ctx.beginPath()
     const cells = new Set<number>()
@@ -196,7 +200,7 @@ function drawGaps(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): 
       if (o.doneKeys.has(g.key) !== done) continue
       if (Math.max(g.x1, g.x2) < vb.minX || Math.min(g.x1, g.x2) > vb.maxX) continue
       if (Math.max(g.y1, g.y2) < vb.minY || Math.min(g.y1, g.y2) > vb.maxY) continue
-      if (Math.hypot(g.x2 - g.x1, g.y2 - g.y1) * vp.scale >= 14) {
+      if (Math.hypot(g.x2 - g.x1, g.y2 - g.y1) * vp.scale >= GAP_RING_BELOW_PX) {
         gapPath(ctx, vp, g, 5)
         continue
       }
@@ -205,8 +209,8 @@ function drawGaps(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): 
       const cell = Math.round(x / 4) * 100_000 + Math.round(y / 4)
       if (cells.has(cell)) continue
       cells.add(cell)
-      ctx.moveTo(x + 7, y)
-      ctx.arc(x, y, 7, 0, TWO_PI)
+      ctx.moveTo(x + GAP_RING_RADIUS_PX, y)
+      ctx.arc(x, y, GAP_RING_RADIUS_PX, 0, TWO_PI)
     }
     ctx.stroke()
   }
@@ -214,13 +218,13 @@ function drawGaps(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): 
   const g = o.selectedGap
   if (!g) return
   const done = o.doneKeys.has(g.key)
-  const color = done ? COLORS.done : COLORS.error
+  const color = done ? COLORS.done : COLORS.gap
   ctx.strokeStyle = color
   ctx.lineWidth = 4
   ctx.beginPath()
   gapPath(ctx, vp, g, 9)
   ctx.stroke()
-  const t = gapText(g)
+  const t = lengthText(g.length)
   drawCallout(ctx, vp, COLORS, g, color, [
     ...(done ? ['✓ 수정완료'] : []),
     `간격 ${t.actual} mm`,
@@ -248,9 +252,9 @@ function drawEndpoints(ctx: CanvasRenderingContext2D, vp: Viewport, seg: Segment
 function issueText(it: Issue, done: boolean): string[] {
   const lines: string[] = done ? ['✓ 수정완료'] : []
   if (it.length) {
-    const d = it.length.deltaMm
-    lines.push(`길이 ${fmt(it.length.actualMm)} mm`)
-    lines.push(`정치수 ${fmt(it.length.nearestMm)}  (${d > 0 ? '+' : ''}${fmt(d)})`)
+    const t = lengthText(it.length)
+    lines.push(`길이 ${t.actual} mm`)
+    lines.push(`정치수 ${t.nearest}  (${t.delta})`)
   }
   if (it.skew) {
     lines.push(`각도 ${fmt(it.skew.angleDeg)}°  (${it.skew.deviationDeg > 0 ? '+' : ''}${fmt(it.skew.deviationDeg)}°)`)

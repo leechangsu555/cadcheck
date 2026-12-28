@@ -2,8 +2,9 @@ export interface CheckOptions {
   /** 기준 모듈 (mm). 1, 5, 10 등 */
   moduleMm: number
   /**
-   * 부동소수점 노이즈 허용치 (mm).
-   * 1200 이 1199.99999998 로 저장되는 수준(~1e-8)은 무시하고, 이보다 큰 차이만 오류로 본다.
+   * 허용 오차 (mm). 이 이하의 차이는 오류로 보지 않는다.
+   * 블록·외부 참조의 회전·축척 계산을 거치면 정확히 그린 선도 0.00001~0.003mm 쯤 어긋나 저장된다.
+   * 실제 도면 33개에서 잰 값은 0.003mm 이하(저장 오차)와 0.03mm 이상(작도 오차)으로 갈려, 그 사이를 기본값으로 쓴다.
    */
   noiseMm: number
   /** true 면 수평/수직(및 미세하게 틀어진) 선만 길이 검사 — 사선 계단·벽 오탐 방지 */
@@ -18,7 +19,7 @@ export interface CheckOptions {
 
 export const DEFAULT_CHECK_OPTIONS: Omit<CheckOptions, 'layers'> = {
   moduleMm: 1,
-  noiseMm: 1e-5,
+  noiseMm: 0.01,
   orthoOnly: true,
   skewMaxDeg: 1,
   minLengthMm: 0.5

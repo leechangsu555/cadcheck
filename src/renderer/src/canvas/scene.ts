@@ -1,4 +1,5 @@
 import { clippedIndex, segmentAt } from '@core/model/geometry'
+import type { GapIssue } from '@core/check/gap'
 import type { Drawing, Segment } from '@core/model/types'
 
 /**
@@ -40,6 +41,43 @@ export function buildScene(drawing: Drawing): Scene {
     for (let k = i * 5; k < i * 5 + 5; k++) l.arcs[l.ai++] = a.geom[k]!
   }
   return { layers: layers.map(({ name, color, segs, arcs }) => ({ name, color, segs, arcs })) }
+}
+
+/** 점 (wx, wy) 에서 선분까지의 거리 */
+export function distanceToLine(l: { x1: number; y1: number; x2: number; y2: number }, wx: number, wy: number): number {
+  const dx = l.x2 - l.x1
+  const dy = l.y2 - l.y1
+  const len2 = dx * dx + dy * dy
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((wx - l.x1) * dx + (wy - l.y1) * dy) / len2)) : 0
+  return Math.hypot(l.x1 + t * dx - wx, l.y1 + t * dy - wy)
+}
+
+/**
+ * 클릭한 자리의 간격 표시. 링으로 그려진 짧은 간격(ringBelow 미만)은 링 안쪽 어디를 눌러도 잡는다.
+ * 같은 자리에 여러 간격이 겹치면 짧은 쪽을 고른다 (긴 쪽은 겹치지 않는 부분을 누르면 된다)
+ */
+export function hitTestGap(
+  gaps: readonly GapIssue[],
+  wx: number,
+  wy: number,
+  tol: number,
+  ringBelow: number,
+  ringRadius: number
+): { gap: GapIssue; distance: number; ring: boolean } | null {
+  let best: { gap: GapIssue; distance: number; ring: boolean } | null = null
+  let bestSize = 0
+  for (const gap of gaps) {
+    const size = Math.hypot(gap.x2 - gap.x1, gap.y2 - gap.y1)
+    const ring = size < ringBelow
+    const distance = ring ? Math.hypot(gap.x - wx, gap.y - wy) : distanceToLine(gap, wx, wy)
+    if (distance > (ring ? ringRadius : tol)) continue
+    const same = best && Math.abs(distance - best.distance) < tol * 0.01
+    if (!best || (same ? size < bestSize : distance < best.distance)) {
+      best = { gap, distance, ring }
+      bestSize = size
+    }
+  }
+  return best
 }
 
 /** 화면 좌표 (px, py) 에서 tolPx 이내의 가장 가까운 선분 */

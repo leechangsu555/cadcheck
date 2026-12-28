@@ -13,6 +13,7 @@
   --color-cad-accent-soft: #e8f1fe;
   --color-cad-error: #d92d20;
   --color-cad-warn: #b75a00;
+  --color-cad-gap: #b800aa; /* 선 사이 간격 오류 */
   --color-cad-ok: #15803d;
   --font-mono: 'Cascadia Mono', Consolas, monospace;
 }

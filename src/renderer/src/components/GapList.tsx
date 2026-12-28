@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { fmt, gapText, zoomCommand } from '@core/check/export'
+import { fmt, lengthText, zoomCommand } from '@core/check/export'
 import { MAX_GAPS, type GapIssue, type GapResult } from '@core/check/gap'
 import type { StatusFilter } from '@core/check/done'
 import { Tab } from './IssueList'
@@ -94,25 +94,25 @@ export function GapList(p: Props): React.JSX.Element {
 
 function GapCard(p: Pick<Props, 'onSelect' | 'onCopy' | 'onToggleDone'> & { gap: GapIssue; done: boolean; selected: boolean }): React.JSX.Element {
   const g = p.gap
-  const t = gapText(g)
+  const t = lengthText(g.length)
   const sources = [...new Set([g.xrefA, g.xrefB].filter(Boolean))].join(' ↔ ')
   return (
     <li
       data-selected={p.selected}
       onClick={() => p.onSelect(g)}
-      className={`cursor-pointer border-b border-l-4 border-b-cad-border px-3 py-2 ${p.done ? 'border-l-cad-ok' : 'border-l-cad-error'} ${
+      className={`cursor-pointer border-b border-l-4 border-b-cad-border px-3 py-2 ${p.done ? 'border-l-cad-ok' : 'border-l-cad-gap'} ${
         p.selected ? 'bg-cad-accent-soft' : 'hover:bg-cad-panel-2'
       }`}
     >
       <div className="flex items-center gap-2">
         <span className="text-xs text-cad-muted">#{g.id}</span>
-        <span className={`text-xs font-semibold ${p.done ? 'text-cad-muted line-through' : 'text-cad-error'}`}>간격 비정치수</span>
+        <span className={`text-xs font-semibold ${p.done ? 'text-cad-muted line-through' : 'text-cad-gap'}`}>간격 비정치수</span>
         {p.done && <span className="rounded bg-cad-ok px-1 text-[11px] text-white">✓ 수정완료</span>}
       </div>
       <div className={`mt-1 font-mono text-xs leading-5 ${p.done ? 'opacity-50' : ''}`}>
         <div>
           {t.actual} → {t.nearest}{' '}
-          <span className="text-cad-error">({t.delta})</span>
+          <span className="text-cad-gap">({t.delta})</span>
         </div>
         <div className="truncate text-cad-muted" title={g.layerA}>{g.layerA}</div>
         <div className="truncate text-cad-muted" title={g.layerB}>↔ {g.layerB}</div>

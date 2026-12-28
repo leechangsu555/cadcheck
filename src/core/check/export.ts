@@ -1,5 +1,5 @@
 import type { GapIssue } from './gap'
-import type { Issue } from './types'
+import type { Issue, LengthIssue } from './types'
 
 /** 숫자를 소수점 n자리까지, 불필요한 0 제거 */
 export function fmt(v: number, digits = 4): string {
@@ -7,9 +7,9 @@ export function fmt(v: number, digits = 4): string {
   return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s
 }
 
-/** 간격과 오차를 글자로. 오차가 아주 작으면 "+0" 으로 보이지 않게 자릿수를 늘린다 */
-export function gapText(g: GapIssue): { actual: string; nearest: string; delta: string } {
-  const { actualMm, nearestMm, deltaMm } = g.length
+/** 길이와 오차를 글자로. 오차가 아주 작으면 "+0" 으로 보이지 않게 자릿수를 늘린다 */
+export function lengthText(l: LengthIssue): { actual: string; nearest: string; delta: string } {
+  const { actualMm, nearestMm, deltaMm } = l
   const digits = Math.abs(deltaMm) < 0.001 ? 7 : 4
   return { actual: fmt(actualMm, digits), nearest: fmt(nearestMm), delta: (deltaMm > 0 ? '+' : '') + fmt(deltaMm, digits) }
 }
@@ -41,9 +41,9 @@ export function gapsToCsv(
   const rows = gaps.map((g) => [
     g.id,
     meta.doneKeys.has(g.key) ? '수정완료' : '미수정',
-    gapText(g).actual,
-    gapText(g).nearest,
-    gapText(g).delta,
+    lengthText(g.length).actual,
+    lengthText(g.length).nearest,
+    lengthText(g.length).delta,
     g.layerA,
     g.layerB,
     fmt(g.x, 3),
@@ -73,9 +73,9 @@ export function issuesToCsv(
     meta.doneIds.has(it.segmentId) ? '수정완료' : '미수정',
     issueKindLabel(it),
     it.layer,
-    it.length ? fmt(it.length.actualMm) : '',
-    it.length ? fmt(it.length.nearestMm) : '',
-    it.length ? fmt(it.length.deltaMm) : '',
+    it.length ? lengthText(it.length).actual : '',
+    it.length ? lengthText(it.length).nearest : '',
+    it.length ? lengthText(it.length).delta : '',
     it.skew ? fmt(it.skew.angleDeg) : '',
     it.skew ? fmt(it.skew.deviationDeg) : '',
     it.skew ? fmt(it.skew.offsetMm) : '',

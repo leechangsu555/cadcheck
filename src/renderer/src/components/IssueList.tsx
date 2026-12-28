@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CheckResult, Issue } from '@core/check/types'
 import { filterIssues, type SeverityFilter, type StatusFilter } from '@core/check/done'
 import { MAX_ISSUES } from '@core/check/engine'
-import { fmt, issueKindLabel, zoomCommand } from '@core/check/export'
+import { fmt, issueKindLabel, lengthText, zoomCommand } from '@core/check/export'
 
 const MAX_CARDS = 1000
 
@@ -114,6 +114,7 @@ function IssueCard(props: {
   onToggleDone: (i: Issue) => void
 }): React.JSX.Element {
   const it = props.issue
+  const t = it.length && lengthText(it.length)
   const color = props.done ? 'border-l-cad-ok' : it.severity === 'error' ? 'border-l-cad-error' : 'border-l-cad-warn'
   const textColor = it.severity === 'error' ? 'text-cad-error' : 'text-cad-warn'
   const [copied, setCopied] = useState(false)
@@ -132,10 +133,10 @@ function IssueCard(props: {
         <span className="ml-auto min-w-0 truncate text-xs text-cad-muted" title={it.layer}>{it.layer}</span>
       </div>
       <div className={`mt-1 font-mono text-xs leading-5 ${props.done ? 'opacity-50' : ''}`}>
-        {it.length && (
+        {t && (
           <div>
-            {fmt(it.length.actualMm)} → {fmt(it.length.nearestMm)}{' '}
-            <span className="text-cad-error">({it.length.deltaMm > 0 ? '+' : ''}{fmt(it.length.deltaMm)})</span>
+            {t.actual} → {t.nearest}{' '}
+            <span className="text-cad-error">({t.delta})</span>
           </div>
         )}
         {it.skew && (
