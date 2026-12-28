@@ -6,18 +6,25 @@ import { runCheck } from '@core/check/engine'
 import { segmentAt } from '@core/model/geometry'
 import { DEFAULT_CHECK_OPTIONS, type CheckOptions, type Issue } from '@core/check/types'
 import { filterIssues, findDoneIds, layerProgress, segmentKey, type SeverityFilter, type StatusFilter } from '@core/check/done'
-import { issuesToCsv } from '@core/check/export'
+import { gapsToCsv, issuesToCsv } from '@core/check/export'
+import { DEFAULT_MAX_GAP_MM, runGapCheck, type GapIssue } from '@core/check/gap'
 import { createSampleDrawing } from '@core/sample/sampleDrawing'
 import { errorText, parseDrawing } from './services/cadParser'
 import { loadDone, saveDone } from './services/doneStore'
 import { buildScene } from './canvas/scene'
+import { OVERLAY, type CanvasTheme } from './canvas/theme'
 import { CadViewer, type CadViewerHandle } from './components/CadViewer'
 import { LayerPanel } from './components/LayerPanel'
-import { IssueList } from './components/IssueList'
+import { IssueList, Tab } from './components/IssueList'
+import { GapList } from './components/GapList'
 import { Inspector } from './components/Inspector'
 import { XrefStatus } from './components/XrefStatus'
+import { StartScreen } from './components/StartScreen'
+import { FolderIcon, Logo } from './components/icons'
 
 type Opts = Omit<CheckOptions, 'layers'>
+const NO_GAPS: readonly GapIssue[] = []
+const THEME_KEY = 'cadcheck.canvasTheme'
 
 export default function App(): React.JSX.Element {
   const [version, setVersion] = useState('')
@@ -35,6 +42,14 @@ export default function App(): React.JSX.Element {
   /** 선택한 항목이 필터에서 빠졌을 때 ↑/↓ 가 이어질 위치 */
   const lastIndexRef = useRef(0)
   const [selSegId, setSelSegId] = useState<number | null>(null)
+  /** 오른쪽 패널·도면 강조: 선 길이 검사 / 선 사이 간격 검사 */
+  const [mode, setMode] = useState<'line' | 'gap'>('line')
+  /** [간격 검사]를 눌렀을 때 체크돼 있던 레이어. null 이면 아직 검사 전 */
+  const [gapLayers, setGapLayers] = useState<ReadonlySet<string> | null>(null)
+  const [maxGapMm, setMaxGapMm] = useState(DEFAULT_MAX_GAP_MM)
+  const [selGapKey, setSelGapKey] = useState<string | null>(null)
+  /** 도면 영역 배경: 검정(기본) / 흰색 (다음 실행 때도 유지) */
+  const [theme, setTheme] = useState<CanvasTheme>(() => (localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'))
   const [loading, setLoading] = useState('')
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
@@ -55,6 +70,12 @@ export default function App(): React.JSX.Element {
     window.setTimeout(() => setToast(''), 2000)
   }
 
+  const toggleTheme = (): void => {
+    const next = theme === 'light' ? 'dark' : 'light'
+    setTheme(next)
+    localStorage.setItem(THEME_KEY, next)
+  }
+
   const loadDrawing = (d: Drawing, path: string, checkAll: boolean): void => {
     setDrawing(d)
     setOpenCount((n) => n + 1)
@@ -65,6 +86,9 @@ export default function App(): React.JSX.Element {
     setChecked(checkAll ? new Set(d.layers.map((l) => l.name)) : new Set())
     setHidden(new Set(d.layers.filter((l) => l.off || l.frozen).map((l) => l.name)))
     setSelSegId(null)
+    setSelGapKey(null)
+    setGapLayers(null)
+    setMode('line')
     setError('')
   }
 
@@ -141,14 +165,49 @@ export default function App(): React.JSX.Element {
     [drawing, selSegId]
   )
   const selectedIssue = useMemo(
-    () => (selSegId != null ? result?.issues.find((i) => i.segmentId === selSegId) ?? null : null),
-    [result, selSegId]
+    () => (mode === 'line' && selSegId != null ? result?.issues.find((i) => i.segmentId === selSegId) ?? null : null),
+    [mode, result, selSegId]
   )
+  // 버튼을 누른 뒤로는 옵션을 바꾸거나 도면을 다시 읽으면 같은 레이어로 자동으로 다시 잰다
+  const gapResult = useMemo(
+    () => (drawing && gapLayers ? runGapCheck(drawing, { ...opts, layers: gapLayers, maxGapMm }) : null),
+    [drawing, opts, gapLayers, maxGapMm]
+  )
+  const listedGaps = useMemo(
+    () => (gapResult?.issues ?? NO_GAPS).filter((g) => status === 'all' || doneKeys.has(g.key) === (status === 'done')),
+    [gapResult, status, doneKeys]
+  )
+  const selectedGap = useMemo(
+    () => (mode === 'gap' && selGapKey ? gapResult?.issues.find((g) => g.key === selGapKey) ?? null : null),
+    [mode, gapResult, selGapKey]
+  )
+  const gapStale = gapLayers != null && (gapLayers.size !== checked.size || [...checked].some((n) => !gapLayers.has(n)))
+
+  const switchMode = (m: 'line' | 'gap'): void => {
+    setMode(m)
+    setSelSegId(null)
+    setSelGapKey(null)
+    lastIndexRef.current = 0
+  }
+
+  const runGap = (): void => {
+    switchMode('gap')
+    setLoading('선 사이 간격 검사 중…')
+    // 안내가 화면에 먼저 그려진 뒤 계산을 시작한다
+    window.setTimeout(() => {
+      setGapLayers(new Set(checked))
+      setLoading('')
+    }, 50)
+  }
 
   const toggleDone = (segmentId: number): void => {
     const seg = drawing && segmentAt(drawing, segmentId)
     if (!seg) return
-    const key = segmentKey(seg)
+    toggleKey(segmentKey(seg))
+  }
+
+  const toggleKey = (key: string): void => {
+    if (!drawing) return
     const next = new Set(doneKeys)
     if (!next.delete(key)) next.add(key)
     setDoneKeys(next)
@@ -157,13 +216,21 @@ export default function App(): React.JSX.Element {
 
   // 선택한 항목의 목록 위치를 기억 → "미수정" 탭에서 완료 처리해 사라져도 ↓ 로 다음 항목에 이어진다
   useEffect(() => {
-    const idx = selectedIssue ? listed.findIndex((i) => i.id === selectedIssue.id) : -1
+    const idx = selectedGap
+      ? listedGaps.indexOf(selectedGap)
+      : selectedIssue ? listed.findIndex((i) => i.id === selectedIssue.id) : -1
     if (idx >= 0) lastIndexRef.current = idx
-  }, [listed, selectedIssue])
+  }, [listed, selectedIssue, listedGaps, selectedGap])
 
   const selectIssue = (issue: Issue): void => {
     setSelSegId(issue.segmentId)
     viewerRef.current?.zoomToIssue(issue)
+  }
+
+  const selectGap = (g: GapIssue): void => {
+    setSelSegId(null)
+    setSelGapKey(g.key)
+    viewerRef.current?.zoomToGap(g)
   }
 
   // 키보드: ↑/↓ 오류 이동, F 전체 보기, Esc 선택 해제
@@ -172,19 +239,26 @@ export default function App(): React.JSX.Element {
       const tag = (e.target as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        if (!listed.length) return
+        const count = mode === 'gap' ? listedGaps.length : listed.length
+        if (!count) return
         e.preventDefault()
-        const idx = selectedIssue ? listed.findIndex((i) => i.id === selectedIssue.id) : -1
+        const selected = mode === 'gap' ? selectedGap : selectedIssue
+        const idx = selectedGap
+          ? listedGaps.indexOf(selectedGap)
+          : selectedIssue ? listed.findIndex((i) => i.id === selectedIssue.id) : -1
         const last = lastIndexRef.current
         const next =
           e.key === 'ArrowDown'
-            ? idx >= 0 ? idx + 1 : selectedIssue ? last : 0
+            ? idx >= 0 ? idx + 1 : selected ? last : 0
             : (idx >= 0 ? idx : last) - 1
-        selectIssue(listed[Math.max(0, Math.min(next, listed.length - 1))]!)
+        const at = Math.max(0, Math.min(next, count - 1))
+        if (mode === 'gap') selectGap(listedGaps[at]!)
+        else selectIssue(listed[at]!)
       } else if (e.key === 'f' || e.key === 'F') {
         viewerRef.current?.fitAll()
       } else if (e.key === 'Escape') {
         setSelSegId(null)
+        setSelGapKey(null)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -201,8 +275,11 @@ export default function App(): React.JSX.Element {
     const base = drawing.name.replace(/\.(dwg|dxf)$/i, '')
     try {
       const saved = await window.cadcheck.saveText({
-        defaultFileName: `${base}_정치수검사.csv`,
-        content: issuesToCsv(result.issues, { drawingName: drawing.name, moduleMm: opts.moduleMm, doneIds }),
+        defaultFileName: `${base}_${mode === 'gap' ? '간격검사' : '정치수검사'}.csv`,
+        content:
+          mode === 'gap'
+            ? gapsToCsv(gapResult?.issues ?? [], { drawingName: drawing.name, moduleMm: opts.moduleMm, doneKeys })
+            : issuesToCsv(result.issues, { drawingName: drawing.name, moduleMm: opts.moduleMm, doneIds }),
         withBom: true
       })
       if (saved) showToast(`저장됨: ${saved}`)
@@ -216,54 +293,66 @@ export default function App(): React.JSX.Element {
   return (
     <div className="flex h-full flex-col text-sm">
       {/* ── 상단 툴바 */}
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-cad-border bg-cad-panel px-3 py-2">
-        <span className="font-semibold">CADCheck</span>
+      <header className="flex items-center gap-2 border-b border-cad-border bg-cad-panel px-3 py-2 whitespace-nowrap">
+        <Logo size={22} />
+        <span className="font-bold">CADCheck</span>
         <span className="text-xs text-cad-muted">v{version}</span>
-        <Sep />
-        <Btn onClick={() => void openDialog()}>DWG 열기</Btn>
-        <Btn onClick={() => loadDrawing(createSampleDrawing(), '', true)}>샘플 도면</Btn>
-        <Btn onClick={() => void reload()} disabled={!filePath || !!loading} title="AutoCAD 에서 저장한 뒤 최신 내용으로 다시 검사">
-          다시 읽기
-        </Btn>
-        <Sep />
-        <label className="flex items-center gap-1.5">
-          기준 모듈
-          <select
-            className="rounded border border-cad-border bg-cad-bg px-1.5 py-0.5"
-            value={opts.moduleMm}
-            onChange={(e) => setOpts({ ...opts, moduleMm: Number(e.target.value) })}
-          >
-            {[1, 5, 10, 50, 100].map((m) => (
-              <option key={m} value={m}>{m} mm</option>
-            ))}
-          </select>
-        </label>
-        <label className="flex cursor-pointer items-center gap-1.5">
-          <input
-            type="checkbox"
-            className="accent-cad-accent"
-            checked={opts.orthoOnly}
-            onChange={(e) => setOpts({ ...opts, orthoOnly: e.target.checked })}
-          />
-          직교선만 길이 검사
-        </label>
-        <NumField label="미세 직교 ≤" unit="°" value={opts.skewMaxDeg} step={0.1} onChange={(v) => setOpts({ ...opts, skewMaxDeg: v })} />
-        <NumField label="노이즈 ≤" unit="mm" value={opts.noiseMm} step={0.00001} onChange={(v) => setOpts({ ...opts, noiseMm: v })} />
-        <NumField label="최소 길이" unit="mm" value={opts.minLengthMm} step={0.5} onChange={(v) => setOpts({ ...opts, minLengthMm: v })} />
-        <div className="ml-auto flex items-center gap-2">
+        <span className="text-cad-border">/</span>
+        <span className="min-w-0 truncate font-semibold" title={filePath}>{drawing?.name ?? '열린 도면 없음'}</span>
+        <div className="ml-auto flex shrink-0 items-center gap-2 pl-3">
           {update.state === 'downloading' && <span className="text-xs text-cad-muted">업데이트 받는 중 {update.percent}%</span>}
           {update.state === 'downloaded' && (
-            <Btn primary onClick={() => void window.cadcheck.installUpdate()}>v{update.version} 재시작하여 업데이트</Btn>
+            <Btn look="accent" onClick={() => void window.cadcheck.installUpdate()}>v{update.version} 재시작하여 업데이트</Btn>
           )}
-          <Btn onClick={() => viewerRef.current?.fitAll()} disabled={!drawing}>전체 보기 (F)</Btn>
-          <Btn onClick={() => void exportCsv()} disabled={!result?.issues.length}>CSV 내보내기</Btn>
+          {drawing && (
+            <>
+              <Btn onClick={toggleTheme} title="도면 영역의 배경색을 바꿉니다">배경 {theme === 'light' ? '검정으로' : '흰색으로'}</Btn>
+              <Btn onClick={() => viewerRef.current?.fitAll()}>전체 보기 (F)</Btn>
+              <Btn onClick={() => void exportCsv()} disabled={!(mode === 'gap' ? gapResult : result)?.issues.length}>CSV 내보내기</Btn>
+              <Btn onClick={() => loadDrawing(createSampleDrawing(), '', true)}>샘플 도면</Btn>
+              <Btn onClick={() => void reload()} disabled={!filePath || !!loading} title="AutoCAD 에서 저장한 뒤 최신 내용으로 다시 검사">
+                다시 읽기
+              </Btn>
+              <Btn look="ink" onClick={() => void openDialog()}><FolderIcon /> DWG 열기</Btn>
+            </>
+          )}
         </div>
       </header>
+
+      {/* ── 검사 기준 */}
+      {drawing && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-cad-border bg-cad-panel px-3 py-1.5 text-[13px] whitespace-nowrap">
+          <label className="flex items-center gap-1.5">
+            기준 모듈
+            <select
+              className="rounded-md border border-cad-border bg-cad-panel px-1.5 py-0.5"
+              value={opts.moduleMm}
+              onChange={(e) => setOpts({ ...opts, moduleMm: Number(e.target.value) })}
+            >
+              {[1, 5, 10, 50, 100].map((m) => (
+                <option key={m} value={m}>{m} mm</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-cad-accent"
+              checked={opts.orthoOnly}
+              onChange={(e) => setOpts({ ...opts, orthoOnly: e.target.checked })}
+            />
+            직교선만 길이 검사
+          </label>
+          <NumField label="미세 직교 ≤" unit="°" value={opts.skewMaxDeg} step={0.1} onChange={(v) => setOpts({ ...opts, skewMaxDeg: v })} />
+          <NumField label="노이즈 ≤" unit="mm" value={opts.noiseMm} step={0.00001} onChange={(v) => setOpts({ ...opts, noiseMm: v })} />
+          <NumField label="최소 길이" unit="mm" value={opts.minLengthMm} step={0.5} onChange={(v) => setOpts({ ...opts, minLengthMm: v })} />
+          {mode === 'gap' && <NumField label="최대 간격" unit="mm" value={maxGapMm} step={1000} onChange={setMaxGapMm} />}
+        </div>
+      )}
 
       {/* ── 도면 정보 줄 */}
       {drawing && (
         <div className="flex flex-wrap items-center gap-x-4 border-b border-cad-border bg-cad-panel-2 px-3 py-1 text-xs text-cad-muted">
-          <span className="font-semibold text-cad-text">{drawing.name}</span>
           <span>단위 {unitsLabel(drawing.insUnits)}</span>
           <span>
             선 {drawing.segments.count.toLocaleString()} · 호/원 {drawing.arcs.count.toLocaleString()} · 블록{' '}
@@ -290,6 +379,7 @@ export default function App(): React.JSX.Element {
             hidden={hidden}
             perLayer={progress}
             dimUnchecked={dimUnchecked}
+            theme={theme}
             onChecked={setChecked}
             onHidden={setHidden}
             onDimUnchecked={setDimUnchecked}
@@ -297,7 +387,7 @@ export default function App(): React.JSX.Element {
         )}
 
         {/* ── 가운데 도면 뷰어 */}
-        <main className="relative min-w-0 flex-1 bg-[#1b1f24]">
+        <main className="relative min-w-0 flex-1 bg-cad-bg">
           {drawing && scene ? (
             <>
               <CadViewer
@@ -308,11 +398,18 @@ export default function App(): React.JSX.Element {
                 hidden={hidden}
                 checked={checked}
                 dimUnchecked={dimUnchecked}
-                issues={result?.issues ?? []}
+                theme={theme}
+                issues={mode === 'line' ? result?.issues ?? [] : []}
                 doneIds={doneIds}
                 selectedIssue={selectedIssue}
+                gaps={mode === 'gap' ? gapResult?.issues ?? NO_GAPS : NO_GAPS}
+                doneKeys={doneKeys}
+                selectedGap={selectedGap}
                 selectedSegment={selectedSegment}
-                onPickSegment={(seg) => setSelSegId(seg?.id ?? null)}
+                onPickSegment={(seg) => {
+                  setSelSegId(seg?.id ?? null)
+                  setSelGapKey(null)
+                }}
               />
               {selectedSegment && (
                 <Inspector
@@ -324,25 +421,22 @@ export default function App(): React.JSX.Element {
                   onClose={() => setSelSegId(null)}
                 />
               )}
-              <div className="pointer-events-none absolute top-2 left-2 rounded bg-black/50 px-2 py-1 text-[11px] text-cad-muted">
+              <div className={`pointer-events-none absolute top-2 left-2 rounded-md px-2 py-1 text-[11px] ${OVERLAY[theme]}`}>
                 휠: 확대/축소 · 드래그: 이동 · 더블클릭/F: 전체 보기 · 클릭: 선 정보
               </div>
             </>
           ) : (
             !loading && (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-cad-muted">
-                <p className="text-base text-cad-text">DWG 파일을 이 창에 끌어다 놓거나 [DWG 열기]를 누르세요.</p>
-                <p>파일이 없으면 [샘플 도면]으로 바로 확인할 수 있어요.</p>
-              </div>
+              <StartScreen onOpen={() => void openDialog()} onSample={() => loadDrawing(createSampleDrawing(), '', true)} />
             )
           )}
           {loading && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-              <div className="rounded bg-cad-panel px-5 py-3 shadow-lg ring-1 ring-cad-border">{loading}</div>
+            <div className="absolute inset-0 flex items-center justify-center bg-cad-bg/70">
+              <div className="rounded-xl bg-cad-panel px-5 py-3 shadow-lg ring-1 ring-cad-border">{loading}</div>
             </div>
           )}
           {error && (
-            <div className="absolute top-10 left-1/2 max-w-[80%] -translate-x-1/2 rounded bg-cad-error/90 px-4 py-2 text-white">
+            <div className="absolute top-10 left-1/2 max-w-[80%] -translate-x-1/2 rounded-xl bg-cad-error px-4 py-2 text-white">
               {error}
               <button className="ml-3 opacity-70 hover:opacity-100" onClick={() => setError('')}>✕</button>
             </div>
@@ -350,25 +444,49 @@ export default function App(): React.JSX.Element {
         </main>
 
         {drawing && (
-          <IssueList
-            result={result}
-            hasCheckedLayers={checked.size > 0}
-            selectedId={selectedIssue?.id ?? null}
-            onSelect={selectIssue}
-            onCopy={(t) => void copy(t)}
-            listed={listed}
-            doneIds={doneIds}
-            onToggleDone={(i) => toggleDone(i.segmentId)}
-            filter={filter}
-            onFilter={setFilter}
-            status={status}
-            onStatus={setStatus}
-          />
+          <aside className="flex w-80 shrink-0 flex-col border-l border-cad-border bg-cad-panel">
+            <div className="flex gap-1 border-b border-cad-border p-2">
+              <Tab active={mode === 'line'} onClick={() => switchMode('line')}>선 길이·직교</Tab>
+              <Tab active={mode === 'gap'} onClick={() => switchMode('gap')}>선 사이 간격</Tab>
+            </div>
+            {mode === 'gap' ? (
+              <GapList
+                result={gapResult}
+                stale={gapStale}
+                canRun={checked.size > 0 && !loading}
+                onRun={runGap}
+                maxGapMm={maxGapMm}
+                listed={listedGaps}
+                selectedKey={selectedGap?.key ?? null}
+                onSelect={selectGap}
+                onCopy={(t) => void copy(t)}
+                doneKeys={doneKeys}
+                onToggleDone={(g) => toggleKey(g.key)}
+                status={status}
+                onStatus={setStatus}
+              />
+            ) : (
+              <IssueList
+                result={result}
+                hasCheckedLayers={checked.size > 0}
+                selectedId={selectedIssue?.id ?? null}
+                onSelect={selectIssue}
+                onCopy={(t) => void copy(t)}
+                listed={listed}
+                doneIds={doneIds}
+                onToggleDone={(i) => toggleDone(i.segmentId)}
+                filter={filter}
+                onFilter={setFilter}
+                status={status}
+                onStatus={setStatus}
+              />
+            )}
+          </aside>
         )}
       </div>
 
       {toast && (
-        <div className="fixed bottom-4 left-1/2 max-w-[80%] -translate-x-1/2 truncate rounded bg-cad-panel-2 px-4 py-2 shadow-lg ring-1 ring-cad-border">
+        <div className="fixed bottom-4 left-1/2 max-w-[80%] -translate-x-1/2 truncate rounded-full bg-cad-ink px-5 py-2 text-white shadow-lg">
           {toast}
         </div>
       )}
@@ -376,17 +494,19 @@ export default function App(): React.JSX.Element {
   )
 }
 
-const Sep = (): React.JSX.Element => <div className="h-5 w-px bg-cad-border" />
+const LOOKS = {
+  plain: 'border-cad-border bg-cad-panel hover:bg-cad-panel-2',
+  ink: 'border-cad-ink bg-cad-ink font-semibold text-white hover:bg-cad-ink/85',
+  accent: 'border-cad-accent/40 bg-cad-accent-soft font-semibold text-cad-accent hover:bg-cad-accent/15'
+}
 
-function Btn(props: { onClick: () => void; children: React.ReactNode; disabled?: boolean; primary?: boolean; title?: string }): React.JSX.Element {
+function Btn(props: { onClick: () => void; children: React.ReactNode; disabled?: boolean; look?: keyof typeof LOOKS; title?: string }): React.JSX.Element {
   return (
     <button
       title={props.title}
       disabled={props.disabled}
       onClick={props.onClick}
-      className={`rounded px-3 py-1 disabled:opacity-40 ${
-        props.primary ? 'bg-cad-accent text-white' : 'bg-cad-panel-2 hover:bg-cad-border'
-      }`}
+      className={`flex items-center gap-1.5 rounded-full border px-3 py-1 disabled:opacity-40 ${LOOKS[props.look ?? 'plain']}`}
     >
       {props.children}
     </button>
@@ -406,7 +526,7 @@ function NumField(props: { label: string; unit: string; value: number; step: num
           const v = Number(e.target.value)
           if (Number.isFinite(v) && v >= 0) props.onChange(v)
         }}
-        className="w-20 rounded border border-cad-border bg-cad-bg px-1 py-0.5 text-right"
+        className="w-20 rounded-md border border-cad-border bg-cad-panel px-1 py-0.5 text-right"
       />
       {props.unit}
     </label>

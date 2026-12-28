@@ -31,11 +31,11 @@ export function Inspector({ segment, mmPerUnit, isIssue, done, onToggleDone, onC
   if (!segment.checkable) rows.push(['비고', '곡선 근사선 — 검사 제외'])
 
   return (
-    <div className="absolute bottom-2 left-2 w-72 rounded border border-cad-accent/60 bg-black/80 p-3 text-xs shadow-lg">
+    <div className="absolute bottom-2 left-2 w-72 rounded-xl border border-cad-border bg-cad-panel p-3 text-xs shadow-lg">
       <div className="mb-1 flex items-center">
         <span className="font-semibold text-cad-accent">선택한 객체</span>
-        {done && <span className="ml-2 rounded bg-cad-ok px-1.5 text-black">수정완료</span>}
-        <button className="ml-auto px-1 text-cad-muted hover:text-white" onClick={onClose} title="닫기 (Esc)">✕</button>
+        {done && <span className="ml-2 rounded bg-cad-ok px-1.5 text-white">수정완료</span>}
+        <button className="ml-auto px-1 text-cad-muted hover:text-cad-text" onClick={onClose} title="닫기 (Esc)">✕</button>
       </div>
       <table className="w-full">
         <tbody>
@@ -51,8 +51,8 @@ export function Inspector({ segment, mmPerUnit, isIssue, done, onToggleDone, onC
       {isIssue && (
         <button
           onClick={onToggleDone}
-          className={`mt-2 w-full rounded py-1.5 text-sm font-semibold ${
-            done ? 'border border-cad-border text-cad-muted hover:bg-cad-border' : 'bg-cad-ok text-black hover:brightness-110'
+          className={`mt-2 w-full rounded-full py-1.5 text-sm font-semibold ${
+            done ? 'border border-cad-border text-cad-muted hover:bg-cad-panel-2' : 'bg-cad-ok text-white hover:brightness-110'
           }`}
         >
           {done ? '수정완료 취소' : '✓ 수정완료'}

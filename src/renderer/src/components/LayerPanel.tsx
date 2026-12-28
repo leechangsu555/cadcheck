@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import type { LayerProgress } from '@core/check/done'
 import type { LayerInfo } from '@core/model/types'
+import { layerColor, type CanvasTheme } from '../canvas/theme'
+import { EyeIcon, EyeOffIcon } from './icons'
 
 interface Props {
   layers: LayerInfo[]
@@ -9,6 +11,8 @@ interface Props {
   /** 레이어별 남은 오류 수 (수정완료 제외) */
   perLayer: Record<string, LayerProgress> | undefined
   dimUnchecked: boolean
+  /** 색 견본을 도면에 그려진 색과 맞춘다 */
+  theme: CanvasTheme
   onChecked: (next: Set<string>) => void
   onHidden: (next: Set<string>) => void
   onDimUnchecked: (v: boolean) => void
@@ -92,7 +96,7 @@ export function LayerPanel(p: Props): React.JSX.Element {
           <span className="ml-auto text-xs text-cad-muted">{p.checked.size}개 검사 중</span>
         </div>
         <input
-          className="w-full rounded border border-cad-border bg-cad-bg px-2 py-1 outline-none focus:border-cad-accent"
+          className="w-full rounded-lg border border-cad-border bg-cad-panel px-3 py-1.5 outline-none focus:border-cad-accent"
           placeholder="레이어 검색"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -121,7 +125,7 @@ export function LayerPanel(p: Props): React.JSX.Element {
             <button
               key={m}
               onClick={() => setSort(m)}
-              className={`rounded px-1 ${sort === m ? 'bg-cad-border text-cad-text' : 'hover:text-cad-text'}`}
+              className={`rounded px-1 ${sort === m ? 'bg-cad-accent-soft font-semibold text-cad-accent' : 'hover:text-cad-text'}`}
             >
               {m === 'name' ? '이름' : '오류 많은 순'}
             </button>
@@ -143,13 +147,13 @@ export function LayerPanel(p: Props): React.JSX.Element {
                 onChange={() => toggle(p.checked, l.name, p.onChecked)}
               />
               <button
-                className={`w-5 text-center ${isHidden ? 'text-cad-border' : 'text-cad-text'}`}
+                className={`flex w-5 justify-center ${isHidden ? 'text-cad-muted/60' : 'text-cad-text'}`}
                 title={isHidden ? '화면에 표시' : '화면에서 숨기기'}
                 onClick={() => toggle(p.hidden, l.name, p.onHidden)}
               >
-                {isHidden ? '◌' : '👁'}
+                {isHidden ? <EyeOffIcon /> : <EyeIcon />}
               </button>
-              <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: l.color, opacity: isHidden ? 0.3 : 1 }} />
+              <span className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-black/15" style={{ background: layerColor(l.color, p.theme), opacity: isHidden ? 0.3 : 1 }} />
               <span
                 className={`flex-1 cursor-pointer truncate ${isChecked ? '' : 'text-cad-muted'}`}
                 title={`${l.name} — 선 ${l.segmentCount}, 호/원 ${l.arcCount}`}
@@ -171,7 +175,7 @@ export function LayerPanel(p: Props): React.JSX.Element {
  * 체크 안 한 레이어: 테두리만 있는 "미리보기" 배지 — 체크하면 오류 목록에 나타남
  */
 function Badge({ checked, summary, empty }: { checked: boolean; summary?: LayerProgress; empty: boolean }): React.JSX.Element {
-  const base = 'min-w-7 rounded px-1 text-center text-xs leading-5 tabular-nums'
+  const base = 'min-w-7 rounded-md px-1 text-center text-xs leading-5 tabular-nums'
   if (empty) return <span className={`${base} text-cad-muted`} title="검사할 선이 없는 레이어">—</span>
   const errors = summary?.errors ?? 0
   const warnings = summary?.warnings ?? 0
@@ -181,7 +185,7 @@ function Badge({ checked, summary, empty }: { checked: boolean; summary?: LayerP
   if (errors === 0 && warnings === 0) {
     return (
       <span
-        className={`${base} ${checked ? 'bg-cad-ok text-black' : 'border border-cad-ok/50 text-cad-ok/70'}`}
+        className={`${base} ${checked ? 'bg-cad-ok text-white' : 'border border-cad-ok/50 text-cad-ok'}`}
         title={`${done > 0 ? '남은 오류 없음' : '오류 없음'}${doneText}${hint}`}
       >
         {done > 0 ? '완료' : 'OK'}
@@ -191,12 +195,12 @@ function Badge({ checked, summary, empty }: { checked: boolean; summary?: LayerP
   return (
     <span className="flex gap-1" title={`비정치수 ${errors} · 미세 직교 ${warnings}${doneText}${hint}`}>
       {errors > 0 && (
-        <span className={`${base} ${checked ? 'bg-cad-error text-white' : 'border border-cad-error/60 text-cad-error/80'}`}>
+        <span className={`${base} ${checked ? 'bg-cad-error text-white' : 'border border-cad-error/60 text-cad-error'}`}>
           {errors.toLocaleString()}
         </span>
       )}
       {warnings > 0 && (
-        <span className={`${base} ${checked ? 'bg-cad-warn text-black' : 'border border-cad-warn/60 text-cad-warn/80'}`}>
+        <span className={`${base} ${checked ? 'bg-cad-warn text-white' : 'border border-cad-warn/60 text-cad-warn'}`}>
           {warnings.toLocaleString()}
         </span>
       )}
@@ -206,7 +210,7 @@ function Badge({ checked, summary, empty }: { checked: boolean; summary?: LayerP
 
 function SmallBtn(props: { onClick: () => void; children: React.ReactNode }): React.JSX.Element {
   return (
-    <button className="flex-1 rounded bg-cad-panel-2 px-2 py-1 text-xs hover:bg-cad-border" onClick={props.onClick}>
+    <button className="flex-1 rounded-lg border border-cad-border bg-cad-panel px-2 py-1 text-xs hover:bg-cad-panel-2" onClick={props.onClick}>
       {props.children}
     </button>
   )

@@ -32,11 +32,11 @@ export function XrefStatus({ xrefs, onAddFolder }: { xrefs: XrefInfo[]; onAddFol
         외부 참조 {loaded}/{rows.length}개 읽음{bad > 0 && ` · 못 읽음 ${bad}개`} {open ? '▴' : '▾'}
       </button>
       {open && (
-        <div className="absolute top-6 left-0 z-30 w-[34rem] rounded border border-cad-border bg-cad-panel shadow-xl">
+        <div className="absolute top-6 left-0 z-30 w-[34rem] rounded-xl border border-cad-border bg-cad-panel shadow-xl">
           {bad > 0 && (
             <div className="flex items-center gap-3 border-b border-cad-border p-3">
               <span>못 찾은 참조 도면이 들어 있는 폴더를 지정하면 하위 폴더까지 찾아 다시 읽습니다.</span>
-              <button className="ml-auto shrink-0 rounded bg-cad-accent px-3 py-1 text-white" onClick={onAddFolder}>
+              <button className="ml-auto shrink-0 rounded-full bg-cad-accent px-3 py-1 text-white" onClick={onAddFolder}>
                 참조 폴더 지정
               </button>
             </div>

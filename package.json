@@ -1,7 +1,7 @@
 {
   "name": "cadcheck",
   "productName": "CADCheck",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "AutoCAD DWG 도면 정치수(소수점 오차) 검수 도구",
   "author": "leechangsu555",
   "license": "GPL-3.0-or-later",

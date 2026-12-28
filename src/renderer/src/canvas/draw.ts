@@ -1,20 +1,14 @@
+import type { GapIssue } from '@core/check/gap'
 import type { Issue } from '@core/check/types'
-import { fmt } from '@core/check/export'
+import { fmt, gapText } from '@core/check/export'
 import type { SegmentData } from '@core/model/geometry'
 import type { Segment } from '@core/model/types'
 import type { Scene } from './scene'
+import { CANVAS_COLORS, layerColor, type CanvasColors, type CanvasTheme } from './theme'
 import type { Viewport } from './viewport'
 
-export const COLORS = {
-  background: '#1b1f24',
-  error: '#ff3b3b',
-  warning: '#ff9f1c',
-  selected: '#3794ff',
-  done: '#3fb950',
-  calloutBg: 'rgba(20, 22, 26, 0.92)'
-}
-
 export interface DrawOptions {
+  theme: CanvasTheme
   hidden: ReadonlySet<string>
   checked: ReadonlySet<string>
   /** 비검사 레이어를 흐리게 */
@@ -24,6 +18,10 @@ export interface DrawOptions {
   /** 수정완료로 표시한 선 (초록) */
   doneIds: ReadonlySet<number>
   selectedIssue: Issue | null
+  /** 간격 검사 결과 (간격 화면일 때만) */
+  gaps: readonly GapIssue[]
+  doneKeys: ReadonlySet<string>
+  selectedGap: GapIssue | null
   selectedSegment: Segment | null
 }
 
@@ -31,6 +29,7 @@ const TWO_PI = Math.PI * 2
 const PATH_CHUNK = 4000
 
 export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Scene, o: DrawOptions): void {
+  const COLORS = CANVAS_COLORS[o.theme]
   ctx.fillStyle = COLORS.background
   ctx.fillRect(0, 0, vp.width, vp.height)
 
@@ -48,7 +47,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
   for (const layer of ordered) {
     if (o.hidden.has(layer.name)) continue
     ctx.globalAlpha = o.dimUnchecked && !o.checked.has(layer.name) ? 0.22 : 1
-    ctx.strokeStyle = layer.color
+    ctx.strokeStyle = layerColor(layer.color, o.theme)
     ctx.beginPath()
     // 경로가 너무 길면 stroke 비용이 커지므로 일정 개수마다 끊어서 그린다
     let pending = 0
@@ -98,6 +97,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
   ctx.globalAlpha = 1
 
   drawIssues(ctx, vp, o)
+  drawGaps(ctx, vp, o)
 
   // 오류가 아닌 선을 클릭했을 때만 파란색 강조 (오류 선은 빨강/주황 유지)
   if (o.selectedSegment && o.selectedSegment.id !== o.selectedIssue?.segmentId) {
@@ -107,6 +107,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
 }
 
 function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): void {
+  const COLORS = CANVAS_COLORS[o.theme]
   const vb = vp.visibleBounds()
   const { xy } = o.segments
   // 수정완료(초록) → 주황 → 빨강 순으로 그려 남은 오류가 항상 위에 보이게
@@ -163,10 +164,69 @@ function drawIssues(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions)
       const done = o.doneIds.has(sel.segmentId)
       const color = done ? COLORS.done : COLORS[sel.severity]
       strokeSegment(ctx, vp, seg, color, 5)
-      drawEndpoints(ctx, vp, seg, '#ffffff')
-      drawCallout(ctx, vp, sel, color, done)
+      drawEndpoints(ctx, vp, seg, COLORS.point)
+      drawCallout(ctx, vp, COLORS, sel, color, issueText(sel, done))
     }
   }
+}
+
+/** 간격을 치수선처럼 (양 끝에 짧은 직각 표시) 그린다 */
+function gapPath(ctx: CanvasRenderingContext2D, vp: Viewport, g: GapIssue, tick: number): void {
+  const x1 = vp.toScreenX(g.x1), y1 = vp.toScreenY(g.y1), x2 = vp.toScreenX(g.x2), y2 = vp.toScreenY(g.y2)
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1
+  const nx = (-(y2 - y1) / len) * tick, ny = ((x2 - x1) / len) * tick
+  ctx.moveTo(x1, y1)
+  ctx.lineTo(x2, y2)
+  for (const [x, y] of [[x1, y1], [x2, y2]] as const) {
+    ctx.moveTo(x - nx, y - ny)
+    ctx.lineTo(x + nx, y + ny)
+  }
+}
+
+function drawGaps(ctx: CanvasRenderingContext2D, vp: Viewport, o: DrawOptions): void {
+  if (!o.gaps.length) return
+  const COLORS = CANVAS_COLORS[o.theme]
+  const vb = vp.visibleBounds()
+  for (const done of [true, false]) {
+    ctx.strokeStyle = done ? COLORS.done : COLORS.error
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    const cells = new Set<number>()
+    for (const g of o.gaps) {
+      if (o.doneKeys.has(g.key) !== done) continue
+      if (Math.max(g.x1, g.x2) < vb.minX || Math.min(g.x1, g.x2) > vb.maxX) continue
+      if (Math.max(g.y1, g.y2) < vb.minY || Math.min(g.y1, g.y2) > vb.maxY) continue
+      if (Math.hypot(g.x2 - g.x1, g.y2 - g.y1) * vp.scale >= 14) {
+        gapPath(ctx, vp, g, 5)
+        continue
+      }
+      // 화면에서 너무 작으면 링으로 (4px 칸마다 하나)
+      const x = vp.toScreenX(g.x), y = vp.toScreenY(g.y)
+      const cell = Math.round(x / 4) * 100_000 + Math.round(y / 4)
+      if (cells.has(cell)) continue
+      cells.add(cell)
+      ctx.moveTo(x + 7, y)
+      ctx.arc(x, y, 7, 0, TWO_PI)
+    }
+    ctx.stroke()
+  }
+
+  const g = o.selectedGap
+  if (!g) return
+  const done = o.doneKeys.has(g.key)
+  const color = done ? COLORS.done : COLORS.error
+  ctx.strokeStyle = color
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  gapPath(ctx, vp, g, 9)
+  ctx.stroke()
+  const t = gapText(g)
+  drawCallout(ctx, vp, COLORS, g, color, [
+    ...(done ? ['✓ 수정완료'] : []),
+    `간격 ${t.actual} mm`,
+    `정치수 ${t.nearest}  (${t.delta})`,
+    `#${g.id}  ${g.layerA === g.layerB ? g.layerA : `${g.layerA} ↔ ${g.layerB}`}`
+  ])
 }
 
 function strokeSegment(ctx: CanvasRenderingContext2D, vp: Viewport, seg: Segment, color: string, width: number): void {
@@ -185,8 +245,7 @@ function drawEndpoints(ctx: CanvasRenderingContext2D, vp: Viewport, seg: Segment
   }
 }
 
-/** 선택한 오류 옆에 치수 콜아웃 */
-function drawCallout(ctx: CanvasRenderingContext2D, vp: Viewport, it: Issue, color: string, done: boolean): void {
+function issueText(it: Issue, done: boolean): string[] {
   const lines: string[] = done ? ['✓ 수정완료'] : []
   if (it.length) {
     const d = it.length.deltaMm
@@ -198,7 +257,18 @@ function drawCallout(ctx: CanvasRenderingContext2D, vp: Viewport, it: Issue, col
     lines.push(`${it.skew.axis === 'H' ? '수평' : '수직'}에서 ${fmt(it.skew.offsetMm)} mm 어긋남`)
   }
   lines.push(`#${it.id}  ${it.layer}`)
+  return lines
+}
 
+/** 선택한 오류 옆에 치수 콜아웃 (마지막 줄은 흐리게) */
+function drawCallout(
+  ctx: CanvasRenderingContext2D,
+  vp: Viewport,
+  colors: CanvasColors,
+  it: { x: number; y: number },
+  color: string,
+  lines: string[]
+): void {
   ctx.font = '12px Consolas, "Cascadia Mono", monospace'
   const pad = 8
   const lh = 17
@@ -219,12 +289,12 @@ function drawCallout(ctx: CanvasRenderingContext2D, vp: Viewport, it: Issue, col
   ctx.lineTo(bx + (bx > ax ? 0 : w), by + (by > ay ? 0 : h))
   ctx.stroke()
 
-  ctx.fillStyle = COLORS.calloutBg
+  ctx.fillStyle = colors.calloutBg
   ctx.fillRect(bx, by, w, h)
   ctx.strokeRect(bx + 0.5, by + 0.5, w - 1, h - 1)
   ctx.textBaseline = 'top'
   lines.forEach((l, i) => {
-    ctx.fillStyle = i === lines.length - 1 ? '#9aa0a6' : '#ffffff'
+    ctx.fillStyle = i === lines.length - 1 ? colors.calloutMuted : colors.calloutText
     ctx.fillText(l, bx + pad, by + pad + i * lh)
   })
 }

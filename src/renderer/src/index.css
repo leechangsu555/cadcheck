@@ -1,18 +1,34 @@
 @import 'tailwindcss';
 
-/* AutoCAD 스타일 다크 테마 토큰 → bg-cad-bg, text-cad-text 등으로 사용 */
+/* 흰색 테마 토큰 → bg-cad-bg, text-cad-text 등으로 사용 */
 @theme {
-  --color-cad-bg: #1e1e1e;
-  --color-cad-panel: #252526;
-  --color-cad-panel-2: #2d2d30;
-  --color-cad-border: #3c3c3c;
-  --color-cad-text: #d4d4d4;
-  --color-cad-muted: #8a8a8a;
-  --color-cad-accent: #3794ff;
-  --color-cad-error: #f14c4c;
-  --color-cad-warn: #ff9f1c;
-  --color-cad-ok: #3fb950;
+  --color-cad-bg: #eef0f4; /* 카드 뒤 바탕 */
+  --color-cad-panel: #ffffff;
+  --color-cad-panel-2: #f5f7fa;
+  --color-cad-border: #e1e5eb;
+  --color-cad-text: #1f2328;
+  --color-cad-ink: #17191c; /* 검은 버튼 */
+  --color-cad-muted: #667085;
+  --color-cad-accent: #1a6fe8;
+  --color-cad-accent-soft: #e8f1fe;
+  --color-cad-error: #d92d20;
+  --color-cad-warn: #b75a00;
+  --color-cad-ok: #15803d;
   --font-mono: 'Cascadia Mono', Consolas, monospace;
+}
+
+html {
+  color-scheme: light;
+}
+
+button:not(:disabled),
+select {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-cad-accent);
+  outline-offset: 1px;
 }
 
 html,

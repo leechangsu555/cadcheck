@@ -1,10 +1,12 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import type { GapIssue } from '@core/check/gap'
 import type { Issue } from '@core/check/types'
-import type { Bounds, Drawing, Segment } from '@core/model/types'
+import type { Drawing, Segment } from '@core/model/types'
 import { fmt } from '@core/check/export'
 import { segmentAt } from '@core/model/geometry'
 import { drawScene } from '../canvas/draw'
 import { hitTestSegment, type Scene } from '../canvas/scene'
+import { OVERLAY, type CanvasTheme } from '../canvas/theme'
 import { Viewport } from '../canvas/viewport'
 
 export interface CadViewerHandle {
@@ -12,6 +14,7 @@ export interface CadViewerHandle {
   fitAll(): void
   /** 오류 선분이 화면 가운데 오도록 확대 */
   zoomToIssue(issue: Issue): void
+  zoomToGap(gap: GapIssue): void
 }
 
 interface Props {
@@ -23,9 +26,13 @@ interface Props {
   hidden: ReadonlySet<string>
   checked: ReadonlySet<string>
   dimUnchecked: boolean
+  theme: CanvasTheme
   issues: readonly Issue[]
   doneIds: ReadonlySet<number>
   selectedIssue: Issue | null
+  gaps: readonly GapIssue[]
+  doneKeys: ReadonlySet<string>
+  selectedGap: GapIssue | null
   selectedSegment: Segment | null
   onPickSegment: (segment: Segment | null) => void
 }
@@ -53,6 +60,7 @@ export function CadViewer(props: Props): React.JSX.Element {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const p = propsRef.current
       drawScene(ctx, vpRef.current, p.scene, {
+        theme: p.theme,
         hidden: p.hidden,
         checked: p.checked,
         // 아무 레이어도 고르지 않았을 때는 전부 또렷하게
@@ -61,6 +69,9 @@ export function CadViewer(props: Props): React.JSX.Element {
         issues: p.issues,
         doneIds: p.doneIds,
         selectedIssue: p.selectedIssue,
+        gaps: p.gaps,
+        doneKeys: p.doneKeys,
+        selectedGap: p.selectedGap,
         selectedSegment: p.selectedSegment
       })
     })
@@ -71,17 +82,24 @@ export function CadViewer(props: Props): React.JSX.Element {
     requestDraw()
   }
 
+  /** 크기의 3배, 최소 minMm 범위가 보이도록 */
+  const zoomAround = (x: number, y: number, size: number, minMm: number): void => {
+    const half = Math.max(size * 1.5, minMm / 2 / propsRef.current.drawing.mmPerUnit)
+    vpRef.current.fit({ minX: x - half, maxX: x + half, minY: y - half, maxY: y + half }, 0)
+    requestDraw()
+  }
+
   useImperativeHandle(props.ref, () => ({
     fitAll,
     zoomToIssue(issue: Issue) {
       const seg = segmentAt(propsRef.current.drawing, issue.segmentId)
       if (!seg) return
-      const mm = propsRef.current.drawing.mmPerUnit
-      // 선 길이의 3배, 최소 3m 범위를 보여준다
-      const half = Math.max(seg ? Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) * 1.5 : 0, 1500 / mm)
-      const box: Bounds = { minX: issue.x - half, maxX: issue.x + half, minY: issue.y - half, maxY: issue.y + half }
-      vpRef.current.fit(box, 0)
-      requestDraw()
+      zoomAround(issue.x, issue.y, Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1), 3000)
+    },
+    zoomToGap(g: GapIssue) {
+      const size = Math.hypot(g.x2 - g.x1, g.y2 - g.y1)
+      // 1mm 도 안 되는 틈은 눈에 보일 만큼 더 확대한다
+      zoomAround(g.x, g.y, size, size * propsRef.current.drawing.mmPerUnit < 20 ? 300 : 3000)
     }
   }))
 
@@ -114,7 +132,8 @@ export function CadViewer(props: Props): React.JSX.Element {
 
   // 표시 상태가 바뀌면 다시 그림
   useEffect(requestDraw, [
-    props.scene, props.hidden, props.checked, props.dimUnchecked, props.issues, props.doneIds, props.selectedIssue, props.selectedSegment
+    props.scene, props.hidden, props.checked, props.dimUnchecked, props.issues, props.doneIds, props.selectedIssue, props.selectedSegment,
+    props.gaps, props.doneKeys, props.selectedGap, props.theme
   ])
 
   // 마우스: 휠 줌, 드래그 팬, 클릭 선택, 더블클릭 전체 보기
@@ -188,7 +207,7 @@ export function CadViewer(props: Props): React.JSX.Element {
       <canvas ref={canvasRef} className="absolute inset-0 cursor-crosshair" />
       <span
         ref={coordRef}
-        className="pointer-events-none absolute right-2 bottom-2 rounded bg-black/50 px-2 py-0.5 font-mono text-xs text-cad-muted"
+        className={`pointer-events-none absolute right-2 bottom-2 rounded-md px-2 py-0.5 font-mono text-xs empty:hidden ${OVERLAY[props.theme]}`}
       />
     </div>
   )

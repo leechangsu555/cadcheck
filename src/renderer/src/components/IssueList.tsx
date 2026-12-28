@@ -38,10 +38,10 @@ export function IssueList(p: Props): React.JSX.Element {
   }, [p.selectedId])
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-cad-border bg-cad-panel">
+    <>
       <div className="space-y-2 border-b border-cad-border p-3">
         <div className="flex items-center">
-          <span className="font-semibold">오류 목록</span>
+          <span className="font-semibold">선 길이·직교 오류</span>
           <span className="ml-auto text-xs text-cad-muted">↑ ↓ 키로 이동</span>
         </div>
         <div className="flex gap-1 text-xs">
@@ -101,7 +101,7 @@ export function IssueList(p: Props): React.JSX.Element {
           )}
         </ul>
       )}
-    </aside>
+    </>
   )
 }
 
@@ -122,13 +122,13 @@ function IssueCard(props: {
       data-selected={props.selected}
       onClick={() => props.onSelect(it)}
       className={`cursor-pointer border-b border-l-4 border-b-cad-border px-3 py-2 ${color} ${
-        props.selected ? 'bg-cad-panel-2' : 'hover:bg-cad-panel-2/60'
+        props.selected ? 'bg-cad-accent-soft' : 'hover:bg-cad-panel-2'
       }`}
     >
       <div className="flex items-center gap-2">
         <span className="text-xs text-cad-muted">#{it.id}</span>
         <span className={`shrink-0 text-xs font-semibold ${props.done ? 'text-cad-muted line-through' : textColor}`}>{issueKindLabel(it)}</span>
-        {props.done && <span className="shrink-0 rounded bg-cad-ok px-1 text-[11px] text-black">✓ 수정완료</span>}
+        {props.done && <span className="shrink-0 rounded bg-cad-ok px-1 text-[11px] text-white">✓ 수정완료</span>}
         <span className="ml-auto min-w-0 truncate text-xs text-cad-muted" title={it.layer}>{it.layer}</span>
       </div>
       <div className={`mt-1 font-mono text-xs leading-5 ${props.done ? 'opacity-50' : ''}`}>
@@ -149,7 +149,7 @@ function IssueCard(props: {
       <div className="mt-1 flex items-center gap-1">
         <span className="font-mono text-[11px] text-cad-muted">{fmt(it.x, 1)}, {fmt(it.y, 1)}</span>
         <button
-          className="ml-auto rounded border border-cad-border px-2 py-0.5 text-[11px] hover:bg-cad-border"
+          className="ml-auto rounded-md border border-cad-border bg-cad-panel px-2 py-0.5 text-[11px] hover:bg-cad-border"
           title={zoomCommand(it)}
           onClick={(e) => {
             e.stopPropagation()
@@ -161,8 +161,8 @@ function IssueCard(props: {
           {copied ? '복사됨 ✓' : 'ZOOM 복사'}
         </button>
         <button
-          className={`rounded border px-2 py-0.5 text-[11px] ${
-            props.done ? 'border-cad-border text-cad-muted hover:bg-cad-border' : 'border-cad-ok/60 text-cad-ok hover:bg-cad-ok/20'
+          className={`rounded-md border bg-cad-panel px-2 py-0.5 text-[11px] ${
+            props.done ? 'border-cad-border text-cad-muted hover:bg-cad-border' : 'border-cad-ok/60 text-cad-ok hover:bg-cad-ok/10'
           }`}
           onClick={(e) => {
             e.stopPropagation()
@@ -176,11 +176,13 @@ function IssueCard(props: {
   )
 }
 
-function Tab(props: { active: boolean; onClick: () => void; children: React.ReactNode; cls?: string }): React.JSX.Element {
+export function Tab(props: { active: boolean; onClick: () => void; children: React.ReactNode; cls?: string }): React.JSX.Element {
   return (
     <button
       onClick={props.onClick}
-      className={`flex-1 rounded px-1.5 py-1 ${props.cls ?? ''} ${props.active ? 'bg-cad-border' : 'bg-cad-panel-2 hover:bg-cad-border/60'}`}
+      className={`flex-1 rounded-lg border px-1.5 py-1 ${props.cls ?? (props.active ? 'text-cad-accent' : '')} ${
+        props.active ? 'border-cad-accent/40 bg-cad-accent-soft font-semibold' : 'border-cad-border bg-cad-panel hover:bg-cad-panel-2'
+      }`}
     >
       {props.children}
     </button>
